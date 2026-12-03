@@ -50,6 +50,34 @@ with sync_playwright() as p:
  page.route('**/config.js*',lambda route:route.fulfill(content_type='application/javascript',body='window.BIG_PLAN_CONFIG={supabaseUrl:"https://abcdefghijklmnopqrst.supabase.co",publishableKey:"sb_publishable_test"}'))
  page.route('https://abcdefghijklmnopqrst.supabase.co/**',handle)
  page.goto(f'http://127.0.0.1:{server.server_port}/index.html');page.locator('#cloud-login-form').wait_for();assert not page.locator('main').is_visible()
+ assert page.evaluate("""() => {
+  const previous = {mode, uploads, assignment, detailFilter};
+  try {
+   mode = 'uploads';
+   detailFilter = '';
+   const prior = 'Example Therapy- 2026 only', next = 'Example Therapy-2027';
+   const row = (group, email, status = 'ENROLLED') => ({group, email, status, lives:1});
+   uploads = {
+    base: [row(prior,'oneDelete@example.com'),row('Former Employer','deleteother@example.com'),
+           row('Unrelated- 2026 only','unrelated@example.com')],
+    current: [row(next,'one@example.com'),row(next,'changed@example.com','PAYMENT_READY'),
+              row('Destination','other@example.com'),row('Destination','new@example.com'),
+              row('Unrelated-2027','no-match@example.com')],
+   };
+   assignment = {[prior]:'Prior Manager'};
+   const m = model(), detail = detailRows(m,next);
+   return m.oldGroups.has(next) && !m.oldGroups.has(prior) && m.started.has(next)
+    && !m.oldGroups.has('Unrelated-2027') && mgr(next)==='Prior Manager'
+    && renewalSplit(m.now.filter(r=>r.group===next),m).returning.length===2
+    && renewalSplit(m.now.filter(r=>r.group==='Destination'),m).added.length===1
+    && groupRows(m,true).every(r=>r.g!==next&&r.g!==prior)
+    && detail.length===2 && detail.every(r=>r.kind==='Returned');
+  } finally {
+   ({mode, uploads, assignment, detailFilter}=previous);
+   model();
+  }
+ }""")
+ print('PASS renamed account continuation and returned employee classification')
  page.locator('#cloud-email').fill('limited@thebigplan.com');page.locator('#cloud-login-form button').click();page.get_by_text('Email delivery is currently rate-limited',exact=False).wait_for();count=len([u for u,a in requests if '/auth/v1/otp' in u]);page.locator('#cloud-login-form button').click();page.get_by_text('Please wait a minute',exact=False).wait_for();assert len([u for u,a in requests if '/auth/v1/otp' in u])==count
  page.reload();page.locator('#cloud-login-form').wait_for()
  print('PASS provider rate-limit guidance and no immediate repeat email request')

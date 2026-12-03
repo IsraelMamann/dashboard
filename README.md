@@ -31,3 +31,5 @@ When an original private prototype is present locally, the preview builder strip
 Fetch the current publishing branch, build/test, run `python deployment/prepare_github_pages.py --workspace`, then push the exact generated commit to `gh-pages` without force. See `deployment/README.md`. The temporary Git index includes only the approved release files; it does not stage local private data or switch the working branch.
 
 New-group totals are current-year only: identifying a 2026 new-business cohort requires earlier enrollment or activation history. No absent history is represented as zero growth.
+
+For 2026-to-2027 reporting, accounts with the same name stem and explicit year-rollover suffixes are treated as a single continuing group when a delete-marked baseline email matches an unmarked current email. The newer account name is displayed, and qualifying records under that account count as returned. Across other employers, a delete-marked baseline email also qualifies its unmarked current match as returned. Individual prior-employee follow-up still uses employee email matches.
