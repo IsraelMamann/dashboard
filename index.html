@@ -104,20 +104,32 @@ function deletedAddress(email){
  const original=address.replace(/^(?:delete)(?=[^@]+@)|delete(?=@)/g,'');
  return original!==address&&original.includes('@')?original:'';
 }
-// The confirmed migration uses a fingerprint so the public frontend does
-// not embed the employer's name. Actual labels come from authenticated reports.
-function confirmedRolloverName(group){
+// Confirmed aliases use fingerprints so the public bundle does not embed
+// employer names. Display names come from the reports.
+function accountFingerprint(group){
  const stem=group.trim().toLowerCase().replace(/\s*[-–—]\s*20(?:26|27)(?:\s+only)?\s*$/,'').replace(/\s+/g,' ');
  let hash=2166136261;
  for(const character of stem)hash=Math.imul(hash^character.charCodeAt(0),16777619);
- return (hash>>>0)===2528833953;
+ return hash>>>0;
+}
+function confirmedRolloverName(group){return accountFingerprint(group)===2528833953}
+function confirmedAccountRename(baseline,current){
+ const legacy=287664816,preferred=1804904059;
+ const matches=row=>[legacy,preferred].includes(accountFingerprint(row.group));
+ const oldNames=[...new Set(baseline.filter(matches).map(row=>row.group))];
+ const currentNames=new Set(current.filter(matches).map(row=>row.group));
+ if(!oldNames.length||!currentNames.size)return null;
+ const displayName=[...currentNames].find(group=>accountFingerprint(group)===preferred)||[...currentNames][0];
+ const settingsNames=[...new Set([...Object.keys(assignment),...Object.keys(parents),...Object.keys(nonRenewals)])];
+ const priorNames=[...new Set([...oldNames,...settingsNames.filter(group=>matches({group}))])];
+ return {oldNames,currentNames,displayName,priorNames};
 }
 function confirmedRollover(baseline,current){
  const oldNames=[...new Set(baseline.filter(row=>confirmedRolloverName(row.group)).map(row=>row.group))];
  if(!oldNames.length)return null;
  const destination=current.filter(row=>confirmedRolloverName(row.group)&&!/[-–—]\s*2026(?:\s+only)?\s*$/i.test(row.group));
  const reported=destination.find(row=>statuses.has(row.status))||destination[0];
- return {oldNames,currentNames:new Set(destination.map(row=>row.group)),displayName:reported?.group||oldNames[0]};
+ return {oldNames,currentNames:new Set(destination.map(row=>row.group)),displayName:reported?.group||oldNames[0],returnAll:true};
 }
 function rolloverAccounts(baseline,current){
  const prior=new Map(),next=new Map();
@@ -145,45 +157,46 @@ function rolloverAccounts(baseline,current){
 }
 function model(){
  const reports=source(),aliases=rolloverAccounts(reports.base,reports.current.filter(r=>statuses.has(r.status)));
- const confirmed=confirmedRollover(reports.base,reports.current);
- const confirmedGroups=new Set();
- if(confirmed){
-  const {oldNames,currentNames,displayName}=confirmed;
+ const confirmed=[confirmedRollover(reports.base,reports.current),confirmedAccountRename(reports.base,reports.current)].filter(Boolean);
+ const confirmedGroups=new Set(),returnsByRollover=new Map(),confirmedPriorNames=new Map();
+ for(const {oldNames,currentNames,displayName,returnAll,priorNames=oldNames} of confirmed){
   confirmedGroups.add(displayName);
+  if(returnAll)returnsByRollover.set(displayName,currentNames);
   for(const name of [...oldNames,...currentNames]){
    aliases.delete(name);
    if(name!==displayName)aliases.set(name,displayName);
   }
+  confirmedPriorNames.set(displayName,priorNames.filter(name=>name!==displayName));
  }
- priorAccountByGroup=new Map([...aliases].map(([oldGroup,newGroup])=>[newGroup,oldGroup]));
- if(confirmed){
-  const prior=confirmed.oldNames.find(name=>name!==confirmed.displayName);
-  if(prior)priorAccountByGroup.set(confirmed.displayName,prior);
- }
+ priorAccountByGroup=new Map([...aliases].map(([oldGroup,newGroup])=>[newGroup,[oldGroup]]));
+ for(const [group,names] of confirmedPriorNames)priorAccountByGroup.set(group,names);
  const normalizeGroup=row=>aliases.has(row.group)?{...row,sourceGroup:row.group,group:aliases.get(row.group)}:row;
  const base=reports.base.map(normalizeGroup),current=reports.current.map(normalizeGroup);
  const active=base.filter(r=>r.status==='ENROLLED'),bench=base.filter(janBase);
- const now=current.filter(r=>statuses.has(r.status)&&(!confirmedGroups.has(r.group)||confirmed.currentNames.has(r.sourceGroup||r.group)));
+ const now=current.filter(r=>statuses.has(r.status)&&(!returnsByRollover.has(r.group)||returnsByRollover.get(r.group).has(r.sourceGroup||r.group)));
  const oldGroups=new Set(base.map(r=>r.group)),started=new Set(now.map(r=>r.group));
  const byEmail=new Map(now.filter(r=>canon(r.email)).map(r=>[canon(r.email),r]));
  const oldPair=new Set(active.filter(r=>canon(r.email)).map(r=>r.group+'|'+canon(r.email)));
  const deletedEmails=new Set(base.map(r=>deletedAddress(r.email)).filter(Boolean));
- const rolloverGroups=new Set(aliases.values());
- return{base,current,active,bench,now,oldGroups,started,byEmail,oldPair,deletedEmails,rolloverGroups,confirmedGroups,confirmedCurrentNames:confirmed?.currentNames??new Set(),hasCurrent:mode==='demo'||(mode==='uploads'&&!!uploads.current&&!!uploads.base)};
+ const rolloverGroups=new Set([...aliases.values()].filter(group=>!confirmedGroups.has(group)));
+ return{base,current,active,bench,now,oldGroups,started,byEmail,oldPair,deletedEmails,rolloverGroups,confirmedGroups,returnsByRollover,hasCurrent:mode==='demo'||(mode==='uploads'&&!!uploads.current&&!!uploads.base)};
 }
 function returningEnrollment(row,m){
  const email=canon(row.email);
- return m.confirmedCurrentNames.has(row.sourceGroup||row.group)||(m.rolloverGroups.has(row.group)&&!row.sourceGroup)||Boolean(email&&(
+ return m.returnsByRollover.get(row.group)?.has(row.sourceGroup||row.group)||(m.rolloverGroups.has(row.group)&&!row.sourceGroup)||Boolean(email&&(
   m.oldPair.has(row.group+'|'+email)||m.deletedEmails.has(String(row.email).trim().toLowerCase())
  ));
 }
-function groupSetting(settings,g){return settings[g]??settings[priorAccountByGroup.get(g)]}
+function groupSetting(settings,g){
+ const names=priorAccountByGroup.get(g)||[];
+ return settings[g]??settings[names.find(name=>Object.hasOwn(settings,name))];
+}
 function isNonRenewing(g){return groupSetting(nonRenewals,g)===true}
 function parentOf(g){return groupSetting(parents,g)||g}
 function mgr(g){return groupSetting(assignment,g)||'Unassigned'}
 function matchesGroupSearch(group){
  const query=filters.search.toLowerCase();
- return !query||[group,parentOf(group),priorAccountByGroup.get(group)].some(name=>name?.toLowerCase().includes(query));
+ return !query||[group,parentOf(group),...(priorAccountByGroup.get(group)||[])].some(name=>name?.toLowerCase().includes(query));
 }
 function type(g,m){return m.oldGroups.has(g)?'Renewal':'New'}function match(r,m,ignoreDecision=false){return(ignoreDecision||!filters.renewalDecision||(filters.renewalDecision==='excluded'?isNonRenewing(r.group):!isNonRenewing(r.group)))&&(!filters.parent||parentOf(r.group)===filters.parent)&&(!filters.manager||mgr(r.group)===filters.manager)&&(!filters.type||type(r.group,m)===filters.type)&&(!filters.state||r.state===filters.state)&&(!filters.carrier||(r.carrier||'Unknown')===filters.carrier)&&matchesGroupSearch(r.group)}
 function priorMatch(r,m,ignoreDecision=false){let now=m.byEmail.get(canon(r.email));return match({...r,state:now?.state||r.state},m,ignoreDecision)}
