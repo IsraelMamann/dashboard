@@ -77,6 +77,33 @@ with sync_playwright() as p:
    model();
   }
  }""")
+ assert page.evaluate("""() => {
+  const previous = {mode, uploads, assignment, confirmedRolloverName};
+  try {
+   mode = 'uploads';
+   const prior = 'Confirmed Account- 2026 only', next = 'Confirmed Account — 2027 only';
+   confirmedRolloverName = group => group.startsWith('Confirmed Account');
+   const row = (group, email, status = 'ENROLLED') => ({group, email, status, lives:1});
+   const base = [row(prior,'prior@example.com'),row('Ordinary group','old@example.com')];
+   assignment = {[prior]:'Prior Manager'};
+   uploads = {base,current:[row(prior,'prior@example.com'),row(next,'changed@example.com','WAIVED_COVERAGE')]};
+   let m = model();
+   if (m.started.has(next) || !m.oldGroups.has(next) || groupRows(m,true).some(r=>r.g===next)
+       || !groupRows(m,false).some(r=>r.g===next) || mgr(next)!=='Prior Manager'
+       || !groupEnrollmentLabel(next,m).includes('awaiting enrollment data')) return false;
+   uploads = {base,current:[row(next,'changed@example.com')]};
+   m = model();
+   if (!m.started.has(next) || type(next,m)!=='Renewal' || renewalSplit(m.now,m).added.length!==0) return false;
+   uploads = {base,current:[]};
+   m = model();
+   return groupRows(m,true).map(r=>r.g).join() === 'Ordinary group'
+    && groupRows(m,false).some(r=>r.g===prior)
+    && enrollmentProgressStats(m).awaitingData.includes(prior);
+  } finally {
+   ({mode, uploads, assignment, confirmedRolloverName}=previous);
+   model();
+  }
+ }""")
  print('PASS renamed account continuation and returned employee classification')
  page.locator('#cloud-email').fill('limited@thebigplan.com');page.locator('#cloud-login-form button').click();page.get_by_text('Email delivery is currently rate-limited',exact=False).wait_for();count=len([u for u,a in requests if '/auth/v1/otp' in u]);page.locator('#cloud-login-form button').click();page.get_by_text('Please wait a minute',exact=False).wait_for();assert len([u for u,a in requests if '/auth/v1/otp' in u])==count
  page.reload();page.locator('#cloud-login-form').wait_for()
