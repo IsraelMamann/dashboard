@@ -104,6 +104,26 @@ with sync_playwright() as p:
    model();
   }
  }""")
+ assert page.evaluate("""() => {
+  const previous = {mode, uploads, assignment, accountFingerprint};
+  try {
+   mode = 'uploads';
+   const prior = 'Example Former Account', next = 'Example Current Account';
+   const fingerprint = accountFingerprint;
+   accountFingerprint = group => group===prior?287664816:group===next?1804904059:fingerprint(group);
+   const row = (group, email) => ({group, email, status:'ENROLLED', lives:1});
+   uploads = {base:[row(prior,'one@example.com')], current:[row(next,'one@example.com'),row(next,'new@example.com')]};
+   assignment = {[prior]:'Prior Manager'};
+   const m = model(), active = groupRows(m,false), split = renewalSplit(m.now,m);
+   return active.length===1 && active[0].g===next && active[0].old.length===1
+    && type(next,m)==='Renewal' && !m.oldGroups.has(prior)
+    && groupRows(m,true).length===0 && mgr(next)==='Prior Manager'
+    && split.returning.length===1 && split.added.length===1;
+  } finally {
+   ({mode, uploads, assignment, accountFingerprint}=previous);
+   model();
+  }
+ }""")
  print('PASS renamed account continuation and returned employee classification')
  page.locator('#cloud-email').fill('limited@thebigplan.com');page.locator('#cloud-login-form button').click();page.get_by_text('Email delivery is currently rate-limited',exact=False).wait_for();count=len([u for u,a in requests if '/auth/v1/otp' in u]);page.locator('#cloud-login-form button').click();page.get_by_text('Please wait a minute',exact=False).wait_for();assert len([u for u,a in requests if '/auth/v1/otp' in u])==count
  page.reload();page.locator('#cloud-login-form').wait_for()

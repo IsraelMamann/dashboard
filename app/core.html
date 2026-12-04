@@ -104,20 +104,32 @@ function deletedAddress(email){
  const original=address.replace(/^(?:delete)(?=[^@]+@)|delete(?=@)/g,'');
  return original!==address&&original.includes('@')?original:'';
 }
-// The confirmed migration uses a fingerprint so the public frontend does
-// not embed the employer's name. Actual labels come from authenticated reports.
-function confirmedRolloverName(group){
+// Confirmed aliases use fingerprints so the public bundle does not embed
+// employer names. Display names come from the reports.
+function accountFingerprint(group){
  const stem=group.trim().toLowerCase().replace(/\s*[-–—]\s*20(?:26|27)(?:\s+only)?\s*$/,'').replace(/\s+/g,' ');
  let hash=2166136261;
  for(const character of stem)hash=Math.imul(hash^character.charCodeAt(0),16777619);
- return (hash>>>0)===2528833953;
+ return hash>>>0;
+}
+function confirmedRolloverName(group){return accountFingerprint(group)===2528833953}
+function confirmedAccountRename(baseline,current){
+ const legacy=287664816,preferred=1804904059;
+ const matches=row=>[legacy,preferred].includes(accountFingerprint(row.group));
+ const oldNames=[...new Set(baseline.filter(matches).map(row=>row.group))];
+ const currentNames=new Set(current.filter(matches).map(row=>row.group));
+ if(!oldNames.length||!currentNames.size)return null;
+ const displayName=[...currentNames].find(group=>accountFingerprint(group)===preferred)||[...currentNames][0];
+ const settingsNames=[...new Set([...Object.keys(assignment),...Object.keys(parents),...Object.keys(nonRenewals)])];
+ const priorNames=[...new Set([...oldNames,...settingsNames.filter(group=>matches({group}))])];
+ return {oldNames,currentNames,displayName,priorNames};
 }
 function confirmedRollover(baseline,current){
  const oldNames=[...new Set(baseline.filter(row=>confirmedRolloverName(row.group)).map(row=>row.group))];
  if(!oldNames.length)return null;
  const destination=current.filter(row=>confirmedRolloverName(row.group)&&!/[-–—]\s*2026(?:\s+only)?\s*$/i.test(row.group));
  const reported=destination.find(row=>statuses.has(row.status))||destination[0];
- return {oldNames,currentNames:new Set(destination.map(row=>row.group)),displayName:reported?.group||oldNames[0]};
+ return {oldNames,currentNames:new Set(destination.map(row=>row.group)),displayName:reported?.group||oldNames[0],returnAll:true};
 }
 function rolloverAccounts(baseline,current){
  const prior=new Map(),next=new Map();
@@ -145,45 +157,46 @@ function rolloverAccounts(baseline,current){
 }
 function model(){
  const reports=source(),aliases=rolloverAccounts(reports.base,reports.current.filter(r=>statuses.has(r.status)));
- const confirmed=confirmedRollover(reports.base,reports.current);
- const confirmedGroups=new Set();
- if(confirmed){
-  const {oldNames,currentNames,displayName}=confirmed;
+ const confirmed=[confirmedRollover(reports.base,reports.current),confirmedAccountRename(reports.base,reports.current)].filter(Boolean);
+ const confirmedGroups=new Set(),returnsByRollover=new Map(),confirmedPriorNames=new Map();
+ for(const {oldNames,currentNames,displayName,returnAll,priorNames=oldNames} of confirmed){
   confirmedGroups.add(displayName);
+  if(returnAll)returnsByRollover.set(displayName,currentNames);
   for(const name of [...oldNames,...currentNames]){
    aliases.delete(name);
    if(name!==displayName)aliases.set(name,displayName);
   }
+  confirmedPriorNames.set(displayName,priorNames.filter(name=>name!==displayName));
  }
- priorAccountByGroup=new Map([...aliases].map(([oldGroup,newGroup])=>[newGroup,oldGroup]));
- if(confirmed){
-  const prior=confirmed.oldNames.find(name=>name!==confirmed.displayName);
-  if(prior)priorAccountByGroup.set(confirmed.displayName,prior);
- }
+ priorAccountByGroup=new Map([...aliases].map(([oldGroup,newGroup])=>[newGroup,[oldGroup]]));
+ for(const [group,names] of confirmedPriorNames)priorAccountByGroup.set(group,names);
  const normalizeGroup=row=>aliases.has(row.group)?{...row,sourceGroup:row.group,group:aliases.get(row.group)}:row;
  const base=reports.base.map(normalizeGroup),current=reports.current.map(normalizeGroup);
  const active=base.filter(r=>r.status==='ENROLLED'),bench=base.filter(janBase);
- const now=current.filter(r=>statuses.has(r.status)&&(!confirmedGroups.has(r.group)||confirmed.currentNames.has(r.sourceGroup||r.group)));
+ const now=current.filter(r=>statuses.has(r.status)&&(!returnsByRollover.has(r.group)||returnsByRollover.get(r.group).has(r.sourceGroup||r.group)));
  const oldGroups=new Set(base.map(r=>r.group)),started=new Set(now.map(r=>r.group));
  const byEmail=new Map(now.filter(r=>canon(r.email)).map(r=>[canon(r.email),r]));
  const oldPair=new Set(active.filter(r=>canon(r.email)).map(r=>r.group+'|'+canon(r.email)));
  const deletedEmails=new Set(base.map(r=>deletedAddress(r.email)).filter(Boolean));
- const rolloverGroups=new Set(aliases.values());
- return{base,current,active,bench,now,oldGroups,started,byEmail,oldPair,deletedEmails,rolloverGroups,confirmedGroups,confirmedCurrentNames:confirmed?.currentNames??new Set(),hasCurrent:mode==='demo'||(mode==='uploads'&&!!uploads.current&&!!uploads.base)};
+ const rolloverGroups=new Set([...aliases.values()].filter(group=>!confirmedGroups.has(group)));
+ return{base,current,active,bench,now,oldGroups,started,byEmail,oldPair,deletedEmails,rolloverGroups,confirmedGroups,returnsByRollover,hasCurrent:mode==='demo'||(mode==='uploads'&&!!uploads.current&&!!uploads.base)};
 }
 function returningEnrollment(row,m){
  const email=canon(row.email);
- return m.confirmedCurrentNames.has(row.sourceGroup||row.group)||(m.rolloverGroups.has(row.group)&&!row.sourceGroup)||Boolean(email&&(
+ return m.returnsByRollover.get(row.group)?.has(row.sourceGroup||row.group)||(m.rolloverGroups.has(row.group)&&!row.sourceGroup)||Boolean(email&&(
   m.oldPair.has(row.group+'|'+email)||m.deletedEmails.has(String(row.email).trim().toLowerCase())
  ));
 }
-function groupSetting(settings,g){return settings[g]??settings[priorAccountByGroup.get(g)]}
+function groupSetting(settings,g){
+ const names=priorAccountByGroup.get(g)||[];
+ return settings[g]??settings[names.find(name=>Object.hasOwn(settings,name))];
+}
 function isNonRenewing(g){return groupSetting(nonRenewals,g)===true}
 function parentOf(g){return groupSetting(parents,g)||g}
 function mgr(g){return groupSetting(assignment,g)||'Unassigned'}
 function matchesGroupSearch(group){
  const query=filters.search.toLowerCase();
- return !query||[group,parentOf(group),priorAccountByGroup.get(group)].some(name=>name?.toLowerCase().includes(query));
+ return !query||[group,parentOf(group),...(priorAccountByGroup.get(group)||[])].some(name=>name?.toLowerCase().includes(query));
 }
 function type(g,m){return m.oldGroups.has(g)?'Renewal':'New'}function match(r,m,ignoreDecision=false){return(ignoreDecision||!filters.renewalDecision||(filters.renewalDecision==='excluded'?isNonRenewing(r.group):!isNonRenewing(r.group)))&&(!filters.parent||parentOf(r.group)===filters.parent)&&(!filters.manager||mgr(r.group)===filters.manager)&&(!filters.type||type(r.group,m)===filters.type)&&(!filters.state||r.state===filters.state)&&(!filters.carrier||(r.carrier||'Unknown')===filters.carrier)&&matchesGroupSearch(r.group)}
 function priorMatch(r,m,ignoreDecision=false){let now=m.byEmail.get(canon(r.email));return match({...r,state:now?.state||r.state},m,ignoreDecision)}
@@ -443,7 +456,7 @@ function openCarrier(carrier,direction='all'){
  $('#close').onclick=()=>$('#modal').classList.add('hidden');$('#modal').querySelectorAll('[data-carrier-direction]').forEach(button=>button.onclick=()=>openCarrier(carrier,button.dataset.carrierDirection));bindCarrierDrilldowns($('#modal'));
 }
 function bindCarrierDrilldowns(root=document){root.querySelectorAll('[data-open-carrier]').forEach(button=>button.onclick=()=>openCarrier(button.dataset.openCarrier))}
-function admin(m){if(role!=='Admin')return header('Administration','Report uploads, assignments, and access are admin-only.')+'<section class="panel empty">Switch the prototype role to Admin to explore these controls.</section>';return header('Make the data work for your team','Manage reports, group ownership, and access in one place.')+`<div class="grid"><section class="panel"><h2>Report center</h2><p>Replacing the baseline recalculates comparisons. Daily reports are complete snapshots, not incremental additions.</p><label class="file"><b>2026 baseline report</b><span class="sub"> · replaceable CSV</span><input type="file" accept=".csv" data-upload="base"></label><label class="tv-date-label">Current report snapshot date <input id="snapshot-date" type="date" value="${todayNY()}" aria-label="Current report snapshot date"></label><label class="file"><b>2027 enrolled report</b><span class="sub"> · full daily snapshot</span><input type="file" accept=".csv" data-upload="current"></label><div class="sub">This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. Only the fields used by this dashboard are retained. SSNs, dependent records, street addresses, cities, ZIP codes, birthdays, income, and unused fields are discarded during import. State is kept. Age is retained as a number, without birth date.</div><div id="upload-status" class="banner">${uploads.base?fmt(uploads.base.length)+' baseline rows loaded.':'Baseline upload not yet loaded.'} ${uploads.current?fmt(uploads.current.length)+' current rows loaded.':''}</div><h3>Upload history</h3>${history.map(h=>`<div class="row"><span>${esc(h.date||'Undated')} · ${esc(h.name)}</span><b>${fmt(h.n)}</b></div>`).join('')||'<div class="sub">No current-year uploads this session.</div>'}</section><section class="panel"><h2>People & permissions</h2><p>Verified @thebigplan.com signups default to Viewer. This prototype simulates access; it does not send codes or invitations.</p><div class="row"><b style="flex:1;text-align:left">owner@example.com</b><span class="badge">Owner · Admin</span></div>${admins.slice(1).map(e=>`<div class="row">${esc(e)} <span class="badge">Invited admin · demo</span></div>`).join('')}<form id="invite"><input type="email" id="invite-email" required placeholder="Invite an admin by email" aria-label="Admin email"><button class="primary">Simulate invitation</button></form><h3 style="margin-top:24px">Team directory</h3>${users.map((u,i)=>`<div class="row"><span style="flex:1">${esc(u.email)}</span><select data-user="${i}">${options(['Viewer','Account manager','Admin'],u.role)}</select></div>`).join('')}<form id="add-user"><input type="email" id="user-email" required placeholder="name@thebigplan.com" aria-label="Team member email"><button>Add demo signup</button></form><div class="sub" style="margin-top:14px">Viewers can see all employee details. Account managers and admins can export. Only admins upload and manage assignments.</div></section></div><details class="panel employer-settings" id="employer-settings" ${employerSectionOpen?'open':''}><summary><h2>Employer accounts, managers & parents</h2></summary><div class="employer-settings-body"><p>Download your employers, fill in their account managers and optional parent accounts, then re-upload the completed CSV. Assignments apply to both years.</p><div class="filters"><button id="download-assignments" class="primary" ${!m.base.length?'disabled':''}>↓ Download assignment template</button><label style="font-size:12px">Upload completed template <input id="upload-assignments" type="file" accept=".csv" aria-label="Upload account assignments"></label></div><div id="assignment-status" class="banner" role="status">${esc(assignmentNotice||'Template columns: employer_account, account_manager, parent_account. Blank parent means a standalone account. Employer names must match the downloaded template. Changes last for this browser session.')}</div><div class="sub">All baseline employers are included, plus any newly enrolled employers in the current report. Example: use Recover Care as the parent_account for each of its 27 locations. Each location keeps its own manager assignment. Mark a location Not renewing to exclude it from manager expectations and growth; company totals are retained. Clear the checkbox to include it again.</div><input id="assignment-search" placeholder="Search groups" aria-label="Search assignments"><div id="assignments" class="scroll">${assignmentTable(m,'')}</div></div></details>`}
+function admin(m){if(role!=='Admin')return header('Administration','Report uploads, assignments, and access are admin-only.')+'<section class="panel empty">Switch the prototype role to Admin to explore these controls.</section>';return header('Make the data work for your team','Manage reports, group ownership, and access in one place.')+`<div class="grid"><section class="panel"><h2>Report center</h2><p>Replacing the baseline recalculates comparisons. Daily reports are complete snapshots, not incremental additions.</p><label class="file"><b>2026 baseline report</b><span class="sub"> · replaceable CSV</span><input type="file" accept=".csv" data-upload="base"></label><label class="tv-date-label">Current report snapshot date <input id="snapshot-date" type="date" value="${todayNY()}" aria-label="Current report snapshot date"></label><label class="file"><b>2027 enrolled report</b><span class="sub"> · full daily snapshot</span><input type="file" accept=".csv" data-upload="current"></label><div class="sub">This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. Only the fields used by this dashboard are retained. SSNs, dependent records, street addresses, cities, ZIP codes, birthdays, income, and unused fields are discarded during import. State is kept. Age is retained as a number, without birth date.</div><div id="upload-status" class="banner">${uploads.base?fmt(uploads.base.length)+' baseline rows loaded.':'Baseline upload not yet loaded.'} ${uploads.current?fmt(uploads.current.length)+' current rows loaded.':''}</div><h3>Upload history</h3>${history.map(h=>`<div class="row"><span>${esc(h.date||'Undated')} · ${esc(h.name)}</span><b>${fmt(h.n)}</b></div>`).join('')||'<div class="sub">No current-year uploads this session.</div>'}</section><section class="panel"><h2>People & permissions</h2><p>Verified @thebigplan.com signups default to Viewer. This prototype simulates access; it does not send codes or invitations.</p><div class="row"><b style="flex:1;text-align:left">owner@example.com</b><span class="badge">Owner · Admin</span></div>${admins.slice(1).map(e=>`<div class="row">${esc(e)} <span class="badge">Invited admin · demo</span></div>`).join('')}<form id="invite"><input type="email" id="invite-email" required placeholder="Invite an admin by email" aria-label="Admin email"><button class="primary">Simulate invitation</button></form><h3 style="margin-top:24px">Team directory</h3>${users.map((u,i)=>`<div class="row"><span style="flex:1">${esc(u.email)}</span><select data-user="${i}">${options(['Viewer','Account manager','Admin'],u.role)}</select></div>`).join('')}<form id="add-user"><input type="email" id="user-email" required placeholder="name@thebigplan.com" aria-label="Team member email"><button>Add demo signup</button></form><div class="sub" style="margin-top:14px">Viewers can see all employee details. Account managers and admins can export. Only admins upload and manage assignments.</div></section></div><details class="panel employer-settings" id="employer-settings" ${employerSectionOpen?'open':''}><summary><h2>Employer accounts, managers & parents</h2></summary><div class="employer-settings-body"><p>Download your employers, fill in their account managers and optional parent accounts, then re-upload the completed CSV. Assignments apply to both years.</p><div class="filters"><button id="download-assignments" class="primary" ${!m.base.length?'disabled':''}>↓ Download assignment template</button><label style="font-size:12px">Upload completed template <input id="upload-assignments" type="file" accept=".csv" aria-label="Upload account assignments"></label></div><div id="assignment-status" class="banner" role="status">${esc(assignmentNotice||'Template columns: employer_account, account_manager, parent_account. Blank parent means a standalone account. Employer names must match the downloaded template. Changes last for this browser session.')}</div><div class="sub">All baseline employers are included, plus any newly enrolled employers in the current report. Example: use Recover Care as the parent_account for each of its 27 locations. Each location keeps its own manager assignment. Mark a location Not renewing to exclude it from manager expectations and growth; company totals are retained. Clear the checkbox to include it again.</div><input id="assignment-search" placeholder="Search groups" aria-label="Search assignments"><div id="assignments" class="scroll">${assignmentTable(m,'')}</div></div></details>`}
 function assignmentTable(m,q){return `<table><thead><tr><th>Employer / child account</th><th>Current account manager</th><th>Parent account · optional</th><th>Chosen not to renew</th></tr></thead><tbody>${knownEmployers(m).filter(g=>[g,parentOf(g)].some(n=>n.toLowerCase().includes(q.toLowerCase()))).map(g=>`<tr><td>${esc(g)}</td><td><input data-assign="${esc(g)}" value="${esc(groupSetting(assignment,g)||'')}" placeholder="Unassigned" aria-label="Account manager for ${esc(g)}"></td><td><input data-parent-assign="${esc(g)}" value="${esc(groupSetting(parents,g)||'')}" placeholder="Standalone" aria-label="Parent account for ${esc(g)}"></td><td><label><input type="checkbox" data-nonrenew="${esc(g)}" ${isNonRenewing(g)?'checked':''}> Not renewing</label></td></tr>`).join('')}</tbody></table>`}
 
 // Progress reports use their own date/scope controls, independent of dashboard filters.

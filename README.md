@@ -35,3 +35,5 @@ New-group totals are current-year only: identifying a 2026 new-business cohort r
 For 2026-to-2027 reporting, accounts with the same name stem and explicit year-rollover suffixes are treated as a single continuing group when a delete-marked baseline email matches an unmarked current email. The newer account name is displayed, and qualifying records under that account count as returned. Across other employers, a delete-marked baseline email also qualifies its unmarked current match as returned. Individual prior-employee follow-up still uses employee email matches.
 
 An operator-confirmed rollover can bypass the email-overlap requirement. The continuing account stays out of churn reporting while the new account is absent from the 2027 report or has no qualifying enrollment. In that case it is shown as awaiting enrollment data, with no enrolled employees inferred.
+
+A confirmed account rename also supports distinct old and new name stems. These names roll up under the current preferred label, and employees continue to use individual matching for return classification unless the account has a separate confirmed rollover policy.
