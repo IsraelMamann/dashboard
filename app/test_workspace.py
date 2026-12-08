@@ -131,6 +131,36 @@ with sync_playwright() as p:
  def login(email):
   page.locator('#cloud-email').fill(email);page.locator('#cloud-login-form button').click();page.locator('#cloud-code').wait_for();page.locator('#cloud-code').fill('123456');page.locator('#cloud-verify-form button').click();page.locator('#cloud-signout').wait_for()
  login('israelmamann@gmail.com');assert all(parse_qs(urlparse(url).query).get('redirect_to')==['https://israelmamann.github.io/dashboard/'] for url,args in requests if '/auth/v1/otp' in url);assert page.evaluate('Cloud.member.role')=='admin';assert page.locator('#role').is_hidden();assert page.locator('#mode').is_hidden()
+ page.evaluate("""() => {
+  window.wavePreviousUploads = uploads;
+  uploads = {
+   base: [
+    {group:'Employer A',email:'employee@example.com',name:'Test Person',phone:'202-555-0100',status:'ENROLLED',lives:2},
+    {group:'Employer A',email:'returned@example.com',name:'Already Returned',status:'ENROLLED',lives:1},
+   ],
+   current: [{group:'Employer A',email:'returned@example.com',name:'Already Returned',status:'ENROLLED',lives:1,consent:'2026-11-02'}],
+  };
+  render();
+ }""")
+ for test_role in ('admin','account_manager','viewer'):
+  state['members'][0]['role']=test_role
+  page.evaluate("""testRole=>{Cloud.member.role=testRole;render()}""",test_role)
+  page.locator('[data-wave-followup="1"]').click()
+  dialog=page.locator('.dialog')
+  assert '202-555-0100' in dialog.inner_text() and 'employee@example.com' in dialog.inner_text()
+  assert 'Already Returned' not in dialog.inner_text()
+  if test_role=='viewer':
+   assert dialog.locator('#export').is_disabled()
+  else:
+   with page.expect_download() as wave_download:dialog.locator('#export').click()
+   download=wave_download.value
+   assert download.suggested_filename=='renewal-wave-1-outstanding.csv'
+   assert list(csv.DictReader(io.StringIO(Path(download.path()).read_text())))==[{'Group':'Employer A','Employee name':'Test Person','Email':'employee@example.com','Phone':'202-555-0100'}]
+   assert [args for url,args in requests if url.endswith('/export_contacts')][-1]=={'p_selections':[{'group':'Employer A','email':'employee@example.com'}]}
+  dialog.locator('#close').click()
+ state['members'][0]['role']='admin'
+ page.evaluate("Cloud.member.role='admin'; uploads=window.wavePreviousUploads; delete window.wavePreviousUploads; render()")
+ print('PASS wave follow-up lists contact details and authorizes admin and account manager exports only')
  page.locator('[data-page=admin]').click();page.locator('#real-invite').wait_for()
  report='company_name,employee_email,first_name,last_name,enrollment_status,total_lives_on_plan,address_permanent_state,ssn,address_permanent_street,dependent_1_ssn,ichra_allotted,premium\nEmployer A,employee@example.com,Test,Person,ENROLLED,2,NY,SECRET-SSN,SECRET-STREET,SECRET-DEPENDENT,$ 600.00,$ 800.00\n'
  for kind in ['base','current']:
