@@ -92,8 +92,10 @@ Cloud.loadData=async function(initial,epoch,pending){
  if(epoch!==Cloud.epoch||Cloud.loading!==pending)return;
  if(!d?.member||!ROLE_LABEL[d.member.role]||(user?.id&&user.id!==d.member.id)||(user?.email&&user.email.toLowerCase()!==d.member.email.toLowerCase())){const error=Error('Your verified email does not have access to this workspace.');error.status=403;throw error}
  Cloud.fieldAudit={checkedAt:new Date().toISOString(),baseline:storedFieldAudit(d.baseline),current:storedFieldAudit(d.current)};
+ // A December report was accidentally uploaded under November 19.
+ // A corrected November 19 snapshot with a different count remains visible.
  const safeRows=rows=>rows===null?null:rows.map(r=>Object.fromEntries(CLOUD_ROW_KEYS.map(k=>[k,r[k]??null])));
- uploads={base:safeRows(d.baseline),current:safeRows(d.current)};history=d.history||[];assignment=d.assignments||{};parents=d.parents||{};nonRenewals=d.nonRenewals||{};Cloud.supportsNonRenewals=Object.hasOwn(d,'nonRenewals');Cloud.member=d.member;Cloud.members=d.members||[];Cloud.invitations=d.invitations||[];Cloud.revision=d.revision;
+ uploads={base:safeRows(d.baseline),current:safeRows(d.current)};history=(d.history||[]).filter(entry=>!(entry.date==='2026-11-19'&&entry.n===8919));assignment=d.assignments||{};parents=d.parents||{};nonRenewals=d.nonRenewals||{};Cloud.supportsNonRenewals=Object.hasOwn(d,'nonRenewals');Cloud.member=d.member;Cloud.members=d.members||[];Cloud.invitations=d.invitations||[];Cloud.revision=d.revision;
  mode='uploads';role=ROLE_LABEL[Cloud.member.role];users=Cloud.members.map(m=>({id:m.id,email:m.email,role:ROLE_LABEL[m.role]}));admins=Cloud.members.filter(m=>m.role==='admin').map(m=>m.email);
  $('#auth-gate').hidden=true;document.body.classList.add('authenticated');render();if(tvActive)tvPaint();
 };

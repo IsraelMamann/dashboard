@@ -200,6 +200,21 @@ with sync_playwright() as p:
  assert state['nonRenewals']['Employer A'] is True
  page.reload();page.locator('#cloud-signout').wait_for();page.locator('[data-page=admin]').click();assert page.locator('[data-nonrenew="Employer A"]').is_checked()
  page.locator('#real-invite-email').fill('newadmin@example.com');page.locator('#real-invite button').click();page.get_by_text('newadmin@example.com · Admin',exact=False).wait_for()
+ original_history=state['history']
+ state['history']=[
+  {'date':'2026-11-18','n':2696,'name':'Shared daily snapshot'},
+  {'date':'2026-11-19','n':8919,'name':'Shared daily snapshot'},
+  {'date':'2026-12-08','n':8919,'name':'Shared daily snapshot'},
+ ]
+ page.evaluate('Cloud.load()')
+ assert '2026-11-19 · Shared daily snapshot' not in page.locator('#app').inner_text()
+ assert page.evaluate('snapshotSeries(model()).map(({date,n})=>[date,n])')==[['2026-11-18',2696],['2026-12-08',8919]]
+ state['history'][1]['n']=3536
+ page.evaluate('Cloud.load()')
+ assert page.evaluate('snapshotSeries(model()).some(h=>h.date==="2026-11-19" && h.n===3536)')
+ state['history']=original_history
+ page.evaluate('Cloud.load()')
+ print('PASS only the erroneous November 19 snapshot is omitted from history and charts')
  print('PASS explicit published-site email redirect, real auth API contract, hidden private UI before verification, server-loaded role, shared report saves, minimized payloads, assignments and invitations')
  page.locator('#cloud-signout').click();page.locator('#cloud-login-form').wait_for();assert page.evaluate('uploads.base === null && !Cloud.member');assert 'employee@example.com' not in page.locator('#app').inner_text();assert page.evaluate('sessionStorage.getItem("big-plan-workspace-session")===null && localStorage.getItem("big-plan-workspace-session")===null')
  login('viewer@thebigplan.com');assert page.evaluate('role')=='Viewer';assert page.evaluate('uploads.current.length')==1;assert page.evaluate('parents["Employer A"]')=='Recover Care';assert page.evaluate('nonRenewals["Employer A"]') is True
