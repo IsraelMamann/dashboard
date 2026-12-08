@@ -1,7 +1,7 @@
 /* Private workspace connector. Public Supabase key only; authorization is enforced by database policies/RPCs. */
 'use strict';
 const CLOUD_ROW_KEYS=['group','email','name','phone','status','lives','state','carrier','effective','termination','consent','erAllowance','erApplied','fullPremium','age','tier'];
-const Cloud={session:null,member:null,members:[],invitations:[],revision:null,epoch:0,busy:false,refreshing:null,authEmail:'',lastCodeAt:0,lastRequestAt:0};
+const Cloud={session:null,member:null,members:[],invitations:[],revision:null,epoch:0,busy:false,snapshotDate:'',refreshing:null,authEmail:'',lastCodeAt:0,lastRequestAt:0};
 function storedFieldAudit(rows){
  if(rows===null||rows===undefined)return {uploaded:false,rows:0,unexpectedFields:[],invalidRows:0};
  if(!Array.isArray(rows))return {uploaded:true,rows:0,unexpectedFields:[],invalidRows:1};
@@ -73,15 +73,15 @@ Cloud.freshToken=async function(){
  return Cloud.refreshing;
 };
 Cloud.rpc=async function(name,args={}){const c=cloudConfig(),token=await Cloud.freshToken();const response=await fetch(c.url+'/rest/v1/rpc/'+encodeURIComponent(name),{method:'POST',headers:{apikey:c.key,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(args),cache:'no-store'});const data=await response.json().catch(()=>null);if(!response.ok){if(response.status===401){Cloud.lock('Please sign in again.');throw Error('Your session is no longer valid.')}const error=Error(data?.message||'The shared workspace request failed.');error.status=response.status;throw error}return data};
-Cloud.lock=function(message=''){Cloud.epoch++;Cloud.authEmail='';Cloud.lastCodeAt=0;Cloud.lastRequestAt=0;if(tvActive)tvStop();Cloud.session=null;Cloud.member=null;Cloud.members=[];Cloud.invitations=[];Cloud.revision=null;Cloud.fieldAudit=null;Cloud.refreshing=null;Cloud.loading=null;localStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(SESSION_KEY);uploads={base:null,current:null};history=[];assignment={};parents={};nonRenewals={};users=[];admins=[];role='Viewer';mode='uploads';$('#app').innerHTML='';$('#modal').classList.add('hidden');$('#modal').innerHTML='';$('#cloud-toolbar')?.remove();cloudLogin(message)};
+Cloud.lock=function(message=''){Cloud.epoch++;Cloud.authEmail='';Cloud.lastCodeAt=0;Cloud.lastRequestAt=0;if(tvActive)tvStop();Cloud.session=null;Cloud.member=null;Cloud.members=[];Cloud.invitations=[];Cloud.revision=null;Cloud.fieldAudit=null;Cloud.snapshotDate='';Cloud.refreshing=null;Cloud.loading=null;localStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(SESSION_KEY);uploads={base:null,current:null};history=[];assignment={};parents={};nonRenewals={};users=[];admins=[];role='Viewer';mode='uploads';$('#app').innerHTML='';$('#modal').classList.add('hidden');$('#modal').innerHTML='';$('#cloud-toolbar')?.remove();cloudLogin(message)};
 Cloud.load=function(initial=false){
  const epoch=Cloud.epoch;
  if(initial&&Cloud.loading?.initial&&Cloud.loading.epoch===epoch)return Cloud.loading.promise;
  const pending={epoch,initial};
- pending.promise=Cloud.loadData(initial,epoch).finally(()=>{if(Cloud.loading===pending)Cloud.loading=null});
+ pending.promise=Cloud.loadData(initial,epoch,pending).finally(()=>{if(Cloud.loading===pending)Cloud.loading=null});
  Cloud.loading=pending;return pending.promise;
 };
-Cloud.loadData=async function(initial,epoch){
+Cloud.loadData=async function(initial,epoch,pending){
  let d,user;
  if(initial){
   const token=await Cloud.freshToken();
@@ -89,7 +89,7 @@ Cloud.loadData=async function(initial,epoch){
   // Both endpoints enforce auth. Keep the gate closed until identity and workspace checks pass.
   [user,d]=await Promise.all([cloudAuth('/user',undefined,token),read()]);
  }else d=await Cloud.rpc('load_dashboard');
- if(epoch!==Cloud.epoch)return;
+ if(epoch!==Cloud.epoch||Cloud.loading!==pending)return;
  if(!d?.member||!ROLE_LABEL[d.member.role]||(user?.id&&user.id!==d.member.id)||(user?.email&&user.email.toLowerCase()!==d.member.email.toLowerCase())){const error=Error('Your verified email does not have access to this workspace.');error.status=403;throw error}
  Cloud.fieldAudit={checkedAt:new Date().toISOString(),baseline:storedFieldAudit(d.baseline),current:storedFieldAudit(d.current)};
  const safeRows=rows=>rows===null?null:rows.map(r=>Object.fromEntries(CLOUD_ROW_KEYS.map(k=>[k,r[k]??null])));
@@ -97,7 +97,7 @@ Cloud.loadData=async function(initial,epoch){
  mode='uploads';role=ROLE_LABEL[Cloud.member.role];users=Cloud.members.map(m=>({id:m.id,email:m.email,role:ROLE_LABEL[m.role]}));admins=Cloud.members.filter(m=>m.role==='admin').map(m=>m.email);
  $('#auth-gate').hidden=true;document.body.classList.add('authenticated');render();if(tvActive)tvPaint();
 };
-async function cloudOperation(fn){if(Cloud.busy)return;Cloud.busy=true;document.querySelectorAll('main input,main select,main form button').forEach(e=>e.disabled=true);try{await fn();await Cloud.load();cloudMessage('Saved to the shared workspace.')}catch(e){cloudMessage(e.message);if(Cloud.session)await Cloud.load().catch(()=>{});cloudMessage(e.message)}finally{Cloud.busy=false;document.querySelectorAll('main input,main select,main form button').forEach(e=>e.disabled=false);$('#role')?.setAttribute('disabled','');$('#mode')?.setAttribute('disabled','');if(!Cloud.supportsNonRenewals)document.querySelectorAll('[data-nonrenew]').forEach(e=>e.disabled=true)}}
+async function cloudOperation(fn,success=()=> 'Saved to the shared workspace.'){if(Cloud.busy)return;Cloud.busy=true;document.querySelectorAll('main input,main select,main form button').forEach(e=>e.disabled=true);try{await fn();await Cloud.load();cloudMessage(success())}catch(e){cloudMessage(e.message);if(Cloud.session)await Cloud.load().catch(()=>{});cloudMessage(e.message)}finally{Cloud.busy=false;document.querySelectorAll('main input,main select,main form button').forEach(e=>e.disabled=false);$('#role')?.setAttribute('disabled','');$('#mode')?.setAttribute('disabled','');if(!Cloud.supportsNonRenewals)document.querySelectorAll('[data-nonrenew]').forEach(e=>e.disabled=true)}}
 function cloudPeoplePanel(){return `<h2>People & permissions</h2><p>Verified company-domain signups become viewers. Admin invitations grant access after the recipient verifies their email.</p><form id="real-invite"><input id="real-invite-email" type="email" required placeholder="Email to invite" aria-label="Invite email"><select id="real-invite-role" aria-label="Invited role"><option value="admin">Admin</option><option value="account_manager">Account manager</option><option value="viewer">Viewer</option></select><button class="primary">Create invitation</button></form><p class="sub" style="margin-top:10px">After creating an invitation, share this website link with the recipient. They request their own email code. Invitations expire after seven days.</p><h3>Members</h3>${Cloud.members.map(m=>`<div class="row"><span style="flex:1">${esc(m.email)}</span><select data-real-member="${esc(m.id)}" aria-label="Role for ${esc(m.email)}">${Object.entries(ROLE_LABEL).map(([value,label])=>`<option value="${value}" ${m.role===value?'selected':''}>${label}</option>`).join('')}</select></div>`).join('')}<h3>Pending invitations</h3>${Cloud.invitations.map(i=>`<div class="row"><span style="flex:1">${esc(i.email)} · ${esc(ROLE_LABEL[i.role])}</span><button data-revoke-invite="${esc(i.email)}">Revoke</button></div>`).join('')||'<div class="sub">No pending invitations.</div>'}<div class="sub" style="margin-top:15px">All approved users can view employee details. Exports require account manager or admin access. Only admins can upload, assign accounts, or manage roles.</div>`}
 Cloud.bind=function(){
  if(!Cloud.member)return;
@@ -108,8 +108,42 @@ Cloud.bind=function(){
  if(page!=='admin'||Cloud.member.role!=='admin')return;
  const auditPanel=document.createElement('section');auditPanel.className='panel';auditPanel.id='stored-field-audit';auditPanel.innerHTML=storedAuditPanel();$('#app').append(auditPanel);$('#recheck-fields').onclick=()=>Cloud.load().catch(e=>cloudMessage(e.message));
  const section=[...document.querySelectorAll('#app section')].find(s=>s.querySelector('h2')?.textContent==='People & permissions');if(section)section.innerHTML=cloudPeoplePanel();
- const status=$('#upload-status');if(status)status.textContent=`Shared baseline: ${uploads.base===null?'not uploaded':fmt(uploads.base.length)+' rows'}. Current report: ${uploads.current===null?'not uploaded':fmt(uploads.current.length)+' rows'}. Reports are saved across users and sessions.`;
- document.querySelectorAll('[data-upload]').forEach(input=>input.onchange=async()=>{const file=input.files[0];if(!file)return;let rows;try{rows=parseCSV(await file.text()).map(normalize)}catch(e){cloudMessage(e.message);return}const kind=input.dataset.upload,date=kind==='baseline'?'2026-01-01':($('#snapshot-date')?.value||todayNY());await cloudOperation(()=>Cloud.rpc('save_report',{p_kind:kind==='base'?'baseline':kind,p_snapshot_date:kind==='base'?'2026-01-01':date,p_rows:rows}))});
+ const latestDate=history.reduce((latest,h)=>h.date>latest?h.date:latest,'');
+ const status=$('#upload-status');if(status)status.textContent=`Shared baseline: ${uploads.base===null?'not uploaded':fmt(uploads.base.length)+' rows'}. Current report: ${uploads.current===null?'not uploaded':fmt(uploads.current.length)+' rows'}. Reports are saved across users and sessions.`+(latestDate?` Showing the newest report by snapshot date: ${latestDate}. ${fmt((uploads.current||[]).filter(r=>r.status==='ENROLLED').length)} rows marked Enrolled.`:'');
+ const snapshotDate=$('#snapshot-date');
+ if(snapshotDate){
+  if(Cloud.snapshotDate)snapshotDate.value=Cloud.snapshotDate;
+  const hint=document.createElement('p');
+  hint.className='sub';hint.id='snapshot-date-hint';hint.setAttribute('role','status');
+  snapshotDate.setAttribute('aria-describedby',hint.id);
+  snapshotDate.closest('label').after(hint);
+  const updateHint=()=>{
+   const selected=snapshotDate.value||todayNY();
+   hint.textContent=!latestDate?`This upload will appear on the dashboard as the ${selected} snapshot.`
+    :selected<latestDate?`History only: ${selected} is older than ${latestDate}, the snapshot shown on the dashboard.`
+    :selected===latestDate?`This upload will replace the ${latestDate} snapshot shown on the dashboard.`
+    :`This upload will become the latest snapshot (${selected}), replacing ${latestDate} on the dashboard.`;
+  };
+  snapshotDate.onchange=()=>{Cloud.snapshotDate=snapshotDate.value;updateHint()};
+  updateHint();
+ }
+ document.querySelectorAll('[data-upload]').forEach(input=>input.onchange=async()=>{
+  const file=input.files[0];
+  if(!file||Cloud.busy)return;
+  const baseline=input.dataset.upload==='base',date=baseline?'2026-01-01':(snapshotDate?.value||todayNY());
+  input.value='';
+  await cloudOperation(async()=>{
+   cloudMessage('Reading '+file.name+'…');
+   const rows=parseCSV(await file.text()).map(normalize);
+   cloudMessage('Saving '+fmt(rows.length)+' rows to the shared workspace…');
+   await Cloud.rpc('save_report',{p_kind:baseline?'baseline':'current',p_snapshot_date:date,p_rows:rows});
+   if(!baseline)Cloud.snapshotDate='';
+  },()=>{
+   const latest=history.reduce((newest,entry)=>entry.date>newest?entry.date:newest,'');
+   if(!baseline&&latest>date)return `Saved the ${date} snapshot to history. The dashboard still shows ${latest}, the newest snapshot date.`;
+   return 'Saved to the shared workspace.';
+  });
+ });
  if($('#real-invite'))$('#real-invite').onsubmit=e=>{e.preventDefault();const email=$('#real-invite-email').value.trim().toLowerCase(),memberRole=$('#real-invite-role').value;cloudOperation(()=>Cloud.rpc('invite_member',{p_email:email,p_role:memberRole}))};
  document.querySelectorAll('[data-real-member]').forEach(s=>s.onchange=()=>cloudOperation(()=>Cloud.rpc('set_member_role',{p_member_id:s.dataset.realMember,p_role:s.value})));
  document.querySelectorAll('[data-revoke-invite]').forEach(b=>b.onclick=()=>cloudOperation(()=>Cloud.rpc('revoke_invitation',{p_email:b.dataset.revokeInvite})));

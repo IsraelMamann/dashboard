@@ -8,6 +8,7 @@ threading.Thread(target=server.serve_forever,daemon=True).start()
 state={'baseline':None,'current':None,'history':[],'assignments':{},'parents':{},'nonRenewals':{},'revision':1,'members':[{'id':'owner','email':'israelmamann@gmail.com','role':'admin'},{'id':'viewer','email':'viewer@thebigplan.com','role':'viewer'}],'invitations':[]}
 active={'email':None}
 requests=[]
+current_snapshots={}
 def handle(route):
  request=route.request;url=request.url;headers={'Content-Type':'application/json','Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'apikey,authorization,content-type','Access-Control-Allow-Methods':'POST,GET,OPTIONS'}
  if request.method=='OPTIONS':route.fulfill(status=204,headers=headers);return
@@ -30,8 +31,12 @@ def handle(route):
   elif rpc=='dashboard_revision':result={'revision':state['revision'],'role':member['role']}
   elif rpc=='save_report':
    if member['role']!='admin':route.fulfill(status=403,headers=headers,body=json.dumps({'message':'Only admins can upload reports'}));return
-   state[args['p_kind']]=args['p_rows'];state['revision']+=1
-   if args['p_kind']=='current':state['history']=[{'date':args['p_snapshot_date'],'n':len(args['p_rows']),'uploadedAt':'2026-11-04T12:00:00Z','name':'Shared daily snapshot'}]
+   state['revision']+=1
+   if args['p_kind']=='current':
+    current_snapshots[args['p_snapshot_date']]=args['p_rows']
+    state['current']=current_snapshots[max(current_snapshots)]
+    state['history']=[{'date':date,'n':len(rows),'uploadedAt':'2026-11-04T12:00:00Z','name':'Shared daily snapshot'} for date,rows in sorted(current_snapshots.items())]
+   else:state['baseline']=args['p_rows']
    result='report-id'
   elif rpc=='set_nonrenewal':
    if member['role']!='admin':route.fulfill(status=403,headers=headers,body=json.dumps({'message':'Only admins can change renewal decisions'}));return
@@ -163,6 +168,7 @@ with sync_playwright() as p:
  print('PASS wave follow-up lists contact details and authorizes admin and account manager exports only')
  page.locator('[data-page=admin]').click();page.locator('#real-invite').wait_for()
  report='company_name,employee_email,first_name,last_name,enrollment_status,total_lives_on_plan,address_permanent_state,ssn,address_permanent_street,dependent_1_ssn,ichra_allotted,premium\nEmployer A,employee@example.com,Test,Person,ENROLLED,2,NY,SECRET-SSN,SECRET-STREET,SECRET-DEPENDENT,$ 600.00,$ 800.00\n'
+ page.locator('#snapshot-date').fill('2026-11-19')
  for kind in ['base','current']:
   page.locator(f'[data-upload={kind}]').set_input_files({'name':kind+'.csv','mimeType':'text/csv','buffer':report.encode()});page.get_by_text('Saved to the shared workspace.',exact=True).wait_for()
   page.wait_for_function(f'uploads.{kind} !== null')
@@ -173,6 +179,15 @@ with sync_playwright() as p:
  assert 'PRIVATE-SENTINEL' not in page.locator('#stored-field-audit').inner_text()
  assert 'SECRET-' not in json.dumps(state)
  assert [args['p_kind'] for url,args in requests if url.endswith('/save_report')]==['baseline','current']
+ page.locator('#snapshot-date').fill('2026-11-18')
+ assert 'History only' in page.locator('#snapshot-date-hint').inner_text()
+ older=report.replace('employee@example.com','older@example.com')
+ page.locator('[data-upload=current]').set_input_files({'name':'older.csv','mimeType':'text/csv','buffer':older.encode()})
+ page.get_by_text('Saved the 2026-11-18 snapshot to history. The dashboard still shows 2026-11-19, the newest snapshot date.',exact=True).wait_for()
+ assert page.evaluate('uploads.current[0].email')=='employee@example.com'
+ assert '2026-11-19' in page.locator('#upload-status').inner_text()
+ page.locator('#snapshot-date').fill('2026-11-19')
+ assert 'will replace the 2026-11-19 snapshot' in page.locator('#snapshot-date-hint').inner_text()
  assert all(len(r)==16 for r in state['baseline'])
  assert state['baseline'][0]['erAllowance']==600
  assert state['current'][0]['fullPremium']==800

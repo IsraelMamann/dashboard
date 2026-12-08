@@ -14,7 +14,9 @@ html=html.replace('<button id="use-sample">Use provided 2026 sample as baseline<
 html=html.replace('Report uploads and edits stay in this browser session. No report is sent to a server.','Public preview uses fictional data. Local uploads and edits stay in your browser session; no report is sent to a server.')
 html=html.replace('FICTIONAL DEMO · All people, assignments, and comparison figures in this mode are illustrative.','PUBLIC PROTOTYPE · Fictional data. Sign-in and roles are simulated. Reports are not shared or saved online.')
 html=html.replace('<title>The Big Plan · Enrollment pulse</title>','<title>The Big Plan · Public dashboard preview</title>')
-html=html.replace('Only the fields used by this dashboard are retained.','This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. Only the fields used by this dashboard are retained.')
+notice='This public prototype processes uploads in this browser only; uploads do not create a shared company workspace. '
+field_notice='Only the fields used by this dashboard are retained.'
+html=html.replace(notice,'').replace(field_notice,notice+field_notice)
 html=html.replace('israelmamann@gmail.com','owner@example.com')
 (ROOT/'public').mkdir(parents=True,exist_ok=True)
 (ROOT/'public'/'index.html').write_text(html)
