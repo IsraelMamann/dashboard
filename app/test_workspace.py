@@ -142,18 +142,23 @@ with sync_playwright() as p:
    base: [
     {group:'Employer A',email:'employee@example.com',name:'Test Person',phone:'202-555-0100',status:'ENROLLED',lives:2},
     {group:'Employer A',email:'returned@example.com',name:'Already Returned',status:'ENROLLED',lives:1},
+    {group:'Employer A',email:'waived@example.com',name:'Opted Out',phone:'202-555-0200',status:'ENROLLED',lives:1},
    ],
-   current: [{group:'Employer A',email:'returned@example.com',name:'Already Returned',status:'ENROLLED',lives:1,consent:'2026-11-02'}],
+   current: [
+    {group:'Employer A',email:'returned@example.com',name:'Already Returned',status:'ENROLLED',lives:1,consent:'2026-11-02'},
+    {group:'Employer A',email:'returned@example.com',status:'WAIVED_COVERAGE'},
+    {group:'Employer A',email:'waived@example.com',name:'Opted Out',status:'WAIVED_COVERAGE'},
+   ],
   };
   render();
  }""")
  for test_role in ('admin','account_manager','viewer'):
   state['members'][0]['role']=test_role
   page.evaluate("""testRole=>{Cloud.member.role=testRole;render()}""",test_role)
-  page.locator('[data-wave-followup="1"]').click()
+  page.locator('[data-wave-followup="1"][data-wave-list="outstanding"]').click()
   dialog=page.locator('.dialog')
   assert '202-555-0100' in dialog.inner_text() and 'employee@example.com' in dialog.inner_text()
-  assert 'Already Returned' not in dialog.inner_text()
+  assert 'Already Returned' not in dialog.inner_text() and 'Opted Out' not in dialog.inner_text()
   if test_role=='viewer':
    assert dialog.locator('#export').is_disabled()
   else:
@@ -163,6 +168,15 @@ with sync_playwright() as p:
    assert list(csv.DictReader(io.StringIO(Path(download.path()).read_text())))==[{'Group':'Employer A','Employee name':'Test Person','Email':'employee@example.com','Phone':'202-555-0100'}]
    assert [args for url,args in requests if url.endswith('/export_contacts')][-1]=={'p_selections':[{'group':'Employer A','email':'employee@example.com'}]}
   dialog.locator('#close').click()
+  for list_key, name in [('waived','Opted Out'),('returned','Already Returned')]:
+   page.locator(f'[data-wave-followup="1"][data-wave-list="{list_key}"]').click()
+   assert dialog.locator('tbody tr').count()==1 and name in dialog.locator('tbody').inner_text()
+   if test_role=='viewer':
+    assert dialog.locator('#export').is_disabled()
+   else:
+    with page.expect_download() as export:dialog.locator('#export').click()
+    assert export.value.suggested_filename==f'renewal-wave-1-{list_key}.csv'
+   dialog.locator('#close').click()
  state['members'][0]['role']='admin'
  page.evaluate("Cloud.member.role='admin'; uploads=window.wavePreviousUploads; delete window.wavePreviousUploads; render()")
  print('PASS wave follow-up lists contact details and authorizes admin and account manager exports only')
