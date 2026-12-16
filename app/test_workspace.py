@@ -146,12 +146,30 @@ with sync_playwright() as p:
    ],
    current: [
     {group:'Employer A',email:'returned@example.com',name:'Already Returned',status:'ENROLLED',lives:1,consent:'2026-11-02'},
+    {group:'Employer A',email:'new@example.com',name:'New Employee',status:'PAYMENT_READY',lives:3,consent:'2026-11-02'},
     {group:'Employer A',email:'returned@example.com',status:'WAIVED_COVERAGE'},
     {group:'Employer A',email:'waived@example.com',name:'Opted Out',status:'WAIVED_COVERAGE'},
    ],
   };
   render();
  }""")
+ page.locator('[data-page=groups]').click()
+ for scope in ('parent','child'):
+  page.locator('#account-view').select_option(scope)
+  grid=page.locator(f'table[data-group-sort-table="{scope}"]')
+  button=grid.locator('[data-group-sort=currentEmployees]')
+  index=button.evaluate('(button)=>button.closest("th").cellIndex')
+  cells=grid.locator('tbody tr').first.locator('td')
+  assert cells.nth(index-2).locator('.enrolled-count').inner_text()=='1'
+  assert cells.nth(index-1).locator('.enrolled-count').inner_text()=='1'
+  assert cells.nth(index).locator('.enrolled-count').inner_text()=='2'
+  assert cells.nth(index).locator('.lives-count').inner_text()=='4'
+  assert grid.locator('tfoot .enrolled-count').last.inner_text()=='2'
+  button.click()
+  assert button.locator('xpath=..').get_attribute('aria-sort')=='descending'
+ page.locator('#account-view').select_option('parent')
+ page.locator('[data-page=overview]').click()
+ print('PASS total 2027 enrollment combines qualifying new and returning rows in both group grids')
  for test_role in ('admin','account_manager','viewer'):
   state['members'][0]['role']=test_role
   page.evaluate("""testRole=>{Cloud.member.role=testRole;render()}""",test_role)
