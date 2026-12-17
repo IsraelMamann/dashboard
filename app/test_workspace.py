@@ -277,7 +277,83 @@ with sync_playwright() as p:
  assert state['baseline'][0]['erAllowance']==600
  assert state['current'][0]['fullPremium']==800
  assert page.evaluate('Cloud.fieldAudit.baseline.numericCoverage.erAllowance.numeric')==1
+ # Hold the first save while editing the same row and moving to the next employer.
+ state['baseline'].extend({**state['baseline'][0],'group':f'Employer {i:03}','email':f'row{i}@example.com'} for i in range(100))
+ state['baseline'].append({**state['baseline'][0],'group':'Employer B','email':'other@example.com'})
+ page.evaluate('Cloud.load()')
  page.locator('#employer-settings > summary').click()
+ page.locator('#assignment-search').fill('Employer')
+ manager=page.locator('[data-assign="Employer A"]')
+ parent=page.locator('[data-parent-assign="Employer A"]')
+ other=page.locator('[data-assign="Employer B"]')
+ page.evaluate("""() => {
+  window.originalRpc=Cloud.rpc;
+  window.edits=[];
+  const held=new Promise(resolve=>window.finishSave=resolve);
+  Cloud.rpc=async(name,args)=>{
+   if(name==='save_assignments'){
+    const entry=args.p_assignments[0];
+    edits.push(entry);
+    if(edits.length===1)await held;
+    if(entry.account_manager==='Retry manager'&&!window.retryAttempted){window.retryAttempted=true;throw Error('Save timed out')}
+    if(entry.parent_account==='Invalid')throw Error('Use one parent level only');
+   }
+   return originalRpc(name,args);
+  };
+  window.originalGrid=document.querySelector('#assignments table');
+ }""")
+ loads=sum(url.endswith('/load_dashboard') for url,_ in requests)
+ manager.evaluate('el=>el.scrollIntoView({block:"center"})')
+ scroll=page.evaluate('scrollY')
+ assert scroll>1000
+ manager.fill('First manager')
+ parent.click()
+ page.wait_for_function('edits.length===1')
+ assert parent.evaluate('el=>document.activeElement===el && !el.disabled'), 'Saving the manager interrupted the next click'
+ parent.fill('Parent one')
+ other.click()
+ assert other.evaluate('el=>document.activeElement===el && !el.disabled')
+ other.fill('Second manager')
+ other.press('Tab')
+ assert page.evaluate('document.activeElement.dataset.parentAssign')=='Employer B'
+ page.keyboard.type('Still editing')
+ page.evaluate('finishSave()')
+ page.wait_for_function('assignment["Employer B"]==="Second manager"')
+ page.evaluate('Cloud.poll()')
+ assert page.evaluate('document.activeElement.value')=='Still editing'
+ assert abs(page.evaluate('scrollY')-scroll)<3
+ assert page.evaluate('originalGrid===document.querySelector("#assignments table")')
+ assert page.locator('#assignment-search').input_value()=='Employer'
+ assert state['assignments']['Employer A']=='First manager' and state['parents']['Employer A']=='Parent one'
+ assert state['assignments']['Employer B']=='Second manager'
+ assert sum(url.endswith('/load_dashboard') for url,_ in requests)==loads
+ # A rejected row must leave the next field usable and the last saved value intact.
+ parent.fill('Invalid')
+ other.click()
+ page.get_by_text('Use one parent level only',exact=False).first.wait_for()
+ assert other.evaluate('el=>document.activeElement===el && !el.disabled')
+ assert page.evaluate('parents["Employer A"]')=='Parent one'
+ parent.fill('Parent two')
+ parent.press('Tab')
+ page.wait_for_function('parents["Employer A"]==="Parent two"')
+ assert state['parents']['Employer A']=='Parent two' and state['parents']['Employer B']=='Still editing'
+ assert 'Use one parent level only' not in page.locator('#employer-settings').inner_text()
+ other.fill('Retry manager')
+ other.press('Tab')
+ page.get_by_text('Save timed out',exact=False).first.wait_for()
+ assert state['assignments']['Employer B']=='Second manager'
+ page.locator('#assignment-search').fill('Employer A')
+ assert other.is_hidden()
+ page.locator('#assignment-search').fill('Employer B')
+ assert other.input_value()=='Retry manager'
+ page.get_by_role('button',name='Retry failed saves').click()
+ page.wait_for_function('assignment["Employer B"]==="Retry manager"')
+ assert state['assignments']['Employer B']=='Retry manager'
+ page.evaluate('Cloud.rpc=originalRpc; delete window.originalRpc; delete window.originalGrid')
+ del state['baseline'][1:]
+ page.evaluate('Cloud.load()')
+ assert manager.input_value()=='First manager' and parent.input_value()=='Parent two'
+ print('PASS rapid inline saves keep the next field focused, preserve typing and recover from a rejected parent')
  page.locator('[data-assign="Employer A"]').fill('Jordan');page.locator('[data-assign="Employer A"]').press('Tab');page.wait_for_function('assignment["Employer A"] === "Jordan"')
  page.locator('[data-parent-assign="Employer A"]').fill('Recover Care');page.locator('[data-parent-assign="Employer A"]').press('Tab');page.wait_for_function('parents["Employer A"] === "Recover Care"')
  page.locator('[data-nonrenew="Employer A"]').check();page.wait_for_function('nonRenewals["Employer A"] === true && !Cloud.busy')
