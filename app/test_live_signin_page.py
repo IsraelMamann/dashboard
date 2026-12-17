@@ -12,11 +12,17 @@ with sync_playwright() as p:
  assert page.evaluate('normalize({premium:"$ 800.00",ichra_allotted:"$ 600.00"}).erAllowance')==600
  assert page.evaluate('normalize({premium:"123.50",full_premium:"999",ichra_allotted:"500"}).fullPremium')==123.5
  assert page.evaluate('contributionBasis')=='allowance'
- assert page.evaluate('parentTable(model()).includes("2026 enrolled")')
- assert page.evaluate('parentTable(model()).includes("2027 renewal enrolled/lives")')
+ # Each enrollment column now has separate employee and lives sort controls.
+ labels=page.evaluate('''() => {
+  const table=document.createElement('div');
+  table.innerHTML=parentTable(model());
+  return [...table.querySelectorAll('thead [data-sort-label]')].map(button=>button.dataset.sortLabel);
+ }''')
+ for column in ('2026','2027 renewal','2027 new','Total 2027 enrollments'):
+  assert column+' Employees' in labels and column+' Lives' in labels
+ assert page.evaluate('typeof queueAssignment==="function" && Cloud.assignmentEdits.size===0')
  assert page.evaluate('cloudConfig()!==null')
  assert page.evaluate('cloudRedirectURL()')=='https://israelmamann.github.io/dashboard/'
- assert page.evaluate('parentTable(model()).includes("2027 new enrolled/lives")')
  assert page.evaluate('typeof Cloud.readSession')=='function'
  assert 'keep you signed in' in page.locator('#auth-gate').inner_text()
  assert page.evaluate('typeof isNonRenewing')=='function'
