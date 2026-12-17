@@ -37,3 +37,7 @@ For 2026-to-2027 reporting, accounts with the same name stem and explicit year-r
 An operator-confirmed rollover can bypass the email-overlap requirement. The continuing account stays out of churn reporting while the new account is absent from the 2027 report or has no qualifying enrollment. In that case it is shown as awaiting enrollment data, with no enrolled employees inferred.
 
 A confirmed account rename also supports distinct old and new name stems. These names roll up under the current preferred label, and employees continue to use individual matching for return classification unless the account has a separate confirmed rollover policy.
+
+The Groups page shows a parent only in Started when any matching location has qualifying enrollment. Open the parent or switch to Individual employer groups to see pending locations. A waiver alone does not start enrollment.
+
+For a confirmed rename from one baseline account to multiple locations, the dashboard compares the pooled baseline once against the combined current enrollment. Only explicitly configured account prefixes followed by a dash and a location match this rule. Open the account for 2027 location totals and select a location for its enrolled employees. Employees without a current location stay in the account-wide follow-up list. Shared assignments use a real report account key, and contact exports retain the original source account. These rules apply when reading saved reports and future imports without changing the uploaded records.

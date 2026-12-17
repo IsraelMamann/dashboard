@@ -115,7 +115,7 @@ with sync_playwright() as p:
    mode = 'uploads';
    const prior = 'Example Former Account', next = 'Example Current Account';
    const fingerprint = accountFingerprint;
-   accountFingerprint = group => group===prior?287664816:group===next?1804904059:fingerprint(group);
+   accountFingerprint = group => group===prior?287664816:group===next?1528570102:fingerprint(group);
    const row = (group, email) => ({group, email, status:'ENROLLED', lives:1});
    uploads = {base:[row(prior,'one@example.com')], current:[row(next,'one@example.com'),row(next,'new@example.com')]};
    assignment = {[prior]:'Prior Manager'};
@@ -136,6 +136,59 @@ with sync_playwright() as p:
  def login(email):
   page.locator('#cloud-email').fill(email);page.locator('#cloud-login-form button').click();page.locator('#cloud-code').wait_for();page.locator('#cloud-code').fill('123456');page.locator('#cloud-verify-form button').click();page.locator('#cloud-signout').wait_for()
  login('israelmamann@gmail.com');assert all(parse_qs(urlparse(url).query).get('redirect_to')==['https://israelmamann.github.io/dashboard/'] for url,args in requests if '/auth/v1/otp' in url);assert page.evaluate('Cloud.member.role')=='admin';assert page.locator('#role').is_hidden();assert page.locator('#mode').is_hidden()
+ page.evaluate("""() => {
+  window.beforeRenames={uploads,assignment,parents,accountFingerprint,detailFilter};
+  const codes={'Prior A':979580300,'Current A Site':1528570102,'Prior B':4281485955,'Current B':2601886906};
+  accountFingerprint=name=>codes[name.trim().replace(/ +/g,' ')]??beforeRenames.accountFingerprint(name);
+  const row=(group,email,status='ENROLLED')=>({group,email:email+'@example.com',name:email,status,lives:2});
+  uploads={
+   base:[row('Prior A','one'),row('Prior B','two'),row('Prior B','three'),row('Pending','four'),
+         row('Other branch','five'),row('Started branch','six')],
+   current:[row('Current A (Site)','one'),row('Current A Site','seven'),row('Current B-East','two'),
+            row('Current B-West','new'),row('Current B-South','three','WAIVED_COVERAGE'),
+            row('Current Bystander-West','other'),row('Started branch','six')]
+  };
+  assignment={'Prior B':'Manager'};
+  parents={'Current A Site':'Prior A','Started branch':'Mixed','Other branch':'Mixed'};
+  page='groups';render();
+ }""")
+ grid=page.locator('#app table[data-group-sort-table="parent"]')
+ assert grid.locator('tbody tr.click').count()==4
+ assert grid.locator('tr[data-group="Current A (Site)"] .enrolled-count').all_inner_texts()==['1','1','1','2']
+ pooled=grid.locator('tr[data-group="Current B"]')
+ assert pooled.locator('.enrolled-count').all_inner_texts()==['2','1','1','2']
+ assert '3 locations' in pooled.inner_text() and '2 with enrollment' in pooled.inner_text()
+ assert 'Manager' in pooled.inner_text()
+ assert page.evaluate("""() => {
+  const m=model(),s=enrollmentProgressStats(m);
+  return s.started.includes('Current B')&&s.started.includes('Current A (Site)')
+   &&!s.notStarted.some(g=>g.startsWith('Prior'))&&s.newGroups===1
+   &&settingsEmployer('Current B')==='Prior B'&&m.now.length===6;
+ }""")
+ page.locator('#group-search').fill('Prior B')
+ assert grid.locator('tbody tr.click').count()==1
+ pooled.click()
+ assert page.locator('[data-location="Current B-South"]').locator('xpath=../..').locator('.enrolled-count').last.inner_text()=='0'
+ page.locator('[data-location="Current B-East"]').click()
+ employees=page.locator('#modal table[data-group-sort-table=employees] tbody')
+ assert employees.locator('tr').count()==1 and 'Returned' in employees.inner_text()
+ with page.expect_download():
+  page.locator('#export').click()
+ assert [v for url,v in requests if url.endswith('/export_contacts')][-1]['p_selections']==[{'group':'Current B-East','email':'two@example.com'}]
+ page.locator('[data-location="Current B-West"]').click()
+ assert 'New enrollee' in employees.inner_text()
+ page.locator('#close').click()
+ page.locator('#group-search').fill('')
+ page.locator('[data-tab=missing]').click()
+ assert grid.locator('tbody tr.click').count()==1 and 'Pending' in grid.locator('tbody').inner_text()
+ page.locator('#account-view').select_option('child')
+ assert set(page.locator('#app tbody [data-group]').evaluate_all('(rows)=>rows.map(r=>r.dataset.group)'))=={'Pending','Other branch'}
+ page.evaluate("""() => {
+  ({uploads,assignment,parents,accountFingerprint,detailFilter}=beforeRenames);
+  delete window.beforeRenames;
+  groupTab='active';accountView='parent';page='overview';render();
+ }""")
+ print('PASS pooled baseline, concurrent renames, exclusive parent tabs, location breakdown and source-specific contact export')
  page.evaluate("""() => {
   window.wavePreviousUploads = uploads;
   uploads = {
