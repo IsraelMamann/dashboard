@@ -3,3 +3,7 @@ body:not(.authenticated) aside,body:not(.authenticated) main,body:not(.authentic
 
 /* Hide the workspace source notice without hiding alerts or save messages. */
 body.authenticated .source-banner{display:none}
+
+#assignments input[aria-invalid="true"]{outline:2px solid var(--pink);outline-offset:1px}
+#assignment-status button{padding:3px 8px;margin-left:6px}
+#assignment-status.save-error{position:sticky;top:8px;z-index:2;background:var(--paper);border:1px solid var(--pink)}

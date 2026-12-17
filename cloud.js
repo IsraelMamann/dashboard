@@ -73,11 +73,11 @@ Cloud.freshToken=async function(){
  return Cloud.refreshing;
 };
 Cloud.rpc=async function(name,args={}){const c=cloudConfig(),token=await Cloud.freshToken();const response=await fetch(c.url+'/rest/v1/rpc/'+encodeURIComponent(name),{method:'POST',headers:{apikey:c.key,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(args),cache:'no-store'});const data=await response.json().catch(()=>null);if(!response.ok){if(response.status===401){Cloud.lock('Please sign in again.');throw Error('Your session is no longer valid.')}const error=Error(data?.message||'The shared workspace request failed.');error.status=response.status;throw error}return data};
-Cloud.lock=function(message=''){Cloud.epoch++;Cloud.authEmail='';Cloud.lastCodeAt=0;Cloud.lastRequestAt=0;if(tvActive)tvStop();Cloud.session=null;Cloud.member=null;Cloud.members=[];Cloud.invitations=[];Cloud.revision=null;Cloud.fieldAudit=null;Cloud.snapshotDate='';Cloud.refreshing=null;Cloud.loading=null;localStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(SESSION_KEY);uploads={base:null,current:null};history=[];assignment={};parents={};nonRenewals={};priorAccountByGroup.clear();parentAliases.clear();accountLocations.clear();users=[];admins=[];role='Viewer';mode='uploads';$('#app').innerHTML='';$('#modal').classList.add('hidden');$('#modal').innerHTML='';$('#cloud-toolbar')?.remove();cloudLogin(message)};
-Cloud.load=function(initial=false){
+Cloud.lock=function(message=''){Cloud.epoch++;resetAssignmentEdits();Cloud.authEmail='';Cloud.lastCodeAt=0;Cloud.lastRequestAt=0;if(tvActive)tvStop();Cloud.session=null;Cloud.member=null;Cloud.members=[];Cloud.invitations=[];Cloud.revision=null;Cloud.fieldAudit=null;Cloud.snapshotDate='';Cloud.refreshing=null;Cloud.loading=null;localStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(SESSION_KEY);uploads={base:null,current:null};history=[];assignment={};parents={};nonRenewals={};priorAccountByGroup.clear();parentAliases.clear();accountLocations.clear();users=[];admins=[];role='Viewer';mode='uploads';$('#app').innerHTML='';$('#modal').classList.add('hidden');$('#modal').innerHTML='';$('#cloud-toolbar')?.remove();cloudLogin(message)};
+Cloud.load=function(initial=false,background=false){
  const epoch=Cloud.epoch;
  if(initial&&Cloud.loading?.initial&&Cloud.loading.epoch===epoch)return Cloud.loading.promise;
- const pending={epoch,initial};
+ const pending={epoch,initial,background};
  pending.promise=Cloud.loadData(initial,epoch,pending).finally(()=>{if(Cloud.loading===pending)Cloud.loading=null});
  Cloud.loading=pending;return pending.promise;
 };
@@ -88,9 +88,17 @@ Cloud.loadData=async function(initial,epoch,pending){
   const read=async()=>{try{return await Cloud.rpc('load_dashboard')}catch(e){if(e.status!==403)throw e;await Cloud.rpc('ensure_membership');return Cloud.rpc('load_dashboard')}};
   // Both endpoints enforce auth. Keep the gate closed until identity and workspace checks pass.
   [user,d]=await Promise.all([cloudAuth('/user',undefined,token),read()]);
- }else d=await Cloud.rpc('load_dashboard');
+ }else{
+  await Cloud.assignmentTail;
+  if(epoch!==Cloud.epoch||Cloud.loading!==pending)return;
+  const tail=Cloud.assignmentTail;
+  d=await Cloud.rpc('load_dashboard');
+  if(d?.member?.role===Cloud.member?.role&&(tail!==Cloud.assignmentTail||
+     (pending.background&&editingAssignments())))return;
+ }
  if(epoch!==Cloud.epoch||Cloud.loading!==pending)return;
  if(!d?.member||!ROLE_LABEL[d.member.role]||(user?.id&&user.id!==d.member.id)||(user?.email&&user.email.toLowerCase()!==d.member.email.toLowerCase())){const error=Error('Your verified email does not have access to this workspace.');error.status=403;throw error}
+ if(d.member.role!=='admin')resetAssignmentEdits();
  Cloud.fieldAudit={checkedAt:new Date().toISOString(),baseline:storedFieldAudit(d.baseline),current:storedFieldAudit(d.current)};
  // A December report was accidentally uploaded under November 19.
  // A corrected November 19 snapshot with a different count remains visible.
@@ -99,7 +107,7 @@ Cloud.loadData=async function(initial,epoch,pending){
  mode='uploads';role=ROLE_LABEL[Cloud.member.role];users=Cloud.members.map(m=>({id:m.id,email:m.email,role:ROLE_LABEL[m.role]}));admins=Cloud.members.filter(m=>m.role==='admin').map(m=>m.email);
  $('#auth-gate').hidden=true;document.body.classList.add('authenticated');render();if(tvActive)tvPaint();
 };
-async function cloudOperation(fn,success=()=> 'Saved to the shared workspace.'){if(Cloud.busy)return;Cloud.busy=true;document.querySelectorAll('main input,main select,main form button').forEach(e=>e.disabled=true);try{await fn();await Cloud.load();cloudMessage(success())}catch(e){cloudMessage(e.message);if(Cloud.session)await Cloud.load().catch(()=>{});cloudMessage(e.message)}finally{Cloud.busy=false;document.querySelectorAll('main input,main select,main form button').forEach(e=>e.disabled=false);$('#role')?.setAttribute('disabled','');$('#mode')?.setAttribute('disabled','');if(!Cloud.supportsNonRenewals)document.querySelectorAll('[data-nonrenew]').forEach(e=>e.disabled=true)}}
+async function cloudOperation(fn,success=()=> 'Saved to the shared workspace.'){if(Cloud.busy)return;Cloud.busy=true;document.querySelectorAll('main input,main select,main form button').forEach(e=>e.disabled=true);try{await Cloud.assignmentTail;await fn();await Cloud.load();cloudMessage(success())}catch(e){cloudMessage(e.message);if(Cloud.session)await Cloud.load().catch(()=>{});cloudMessage(e.message)}finally{Cloud.busy=false;document.querySelectorAll('main input,main select,main form button').forEach(e=>e.disabled=false);$('#role')?.setAttribute('disabled','');$('#mode')?.setAttribute('disabled','');if(!Cloud.supportsNonRenewals)document.querySelectorAll('[data-nonrenew]').forEach(e=>e.disabled=true)}}
 function cloudPeoplePanel(){return `<h2>People & permissions</h2><p>Verified company-domain signups become viewers. Admin invitations grant access after the recipient verifies their email.</p><form id="real-invite"><input id="real-invite-email" type="email" required placeholder="Email to invite" aria-label="Invite email"><select id="real-invite-role" aria-label="Invited role"><option value="admin">Admin</option><option value="account_manager">Account manager</option><option value="viewer">Viewer</option></select><button class="primary">Create invitation</button></form><p class="sub" style="margin-top:10px">After creating an invitation, share this website link with the recipient. They request their own email code. Invitations expire after seven days.</p><h3>Members</h3>${Cloud.members.map(m=>`<div class="row"><span style="flex:1">${esc(m.email)}</span><select data-real-member="${esc(m.id)}" aria-label="Role for ${esc(m.email)}">${Object.entries(ROLE_LABEL).map(([value,label])=>`<option value="${value}" ${m.role===value?'selected':''}>${label}</option>`).join('')}</select></div>`).join('')}<h3>Pending invitations</h3>${Cloud.invitations.map(i=>`<div class="row"><span style="flex:1">${esc(i.email)} · ${esc(ROLE_LABEL[i.role])}</span><button data-revoke-invite="${esc(i.email)}">Revoke</button></div>`).join('')||'<div class="sub">No pending invitations.</div>'}<div class="sub" style="margin-top:15px">All approved users can view employee details. Exports require account manager or admin access. Only admins can upload, assign accounts, or manage roles.</div>`}
 Cloud.bind=function(){
  if(!Cloud.member)return;
@@ -150,19 +158,125 @@ Cloud.bind=function(){
  document.querySelectorAll('[data-real-member]').forEach(s=>s.onchange=()=>cloudOperation(()=>Cloud.rpc('set_member_role',{p_member_id:s.dataset.realMember,p_role:s.value})));
  document.querySelectorAll('[data-revoke-invite]').forEach(b=>b.onclick=()=>cloudOperation(()=>Cloud.rpc('revoke_invitation',{p_email:b.dataset.revokeInvite})));
  if($('#upload-assignments'))$('#upload-assignments').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{const text=await file.text(),oldAssignments=assignment,oldParents=parents;try{importAssignments(text,model())}finally{assignment=oldAssignments;parents=oldParents}const entries=parseCSV(text,['employer_account','account_manager','parent_account']);await cloudOperation(()=>Cloud.rpc('save_assignments',{p_assignments:entries.map(row=>({...row,employer_account:settingsEmployer(row.employer_account.trim())}))}))}catch(error){$('#assignment-status').textContent=error.message}};
- Cloud.bindInlineAssignments();if($('#assignment-search'))$('#assignment-search').oninput=e=>{$('#assignments').innerHTML=assignmentTable(model(),e.target.value);Cloud.bindInlineAssignments()};
+ if($('#assignment-status'))$('#assignment-status').textContent='Changes save automatically when you leave a field.';
+ Cloud.bindInlineAssignments();
+ // Filter the existing controls without rebuilding the enrollment model on each keystroke.
+ if($('#assignment-search'))$('#assignment-search').oninput=e=>{
+  const query=e.target.value.toLowerCase();
+  for(const row of document.querySelectorAll('#assignments tbody tr')){
+   const group=row.querySelector('[data-assign]').dataset.assign;
+   row.hidden=![group,parentOf(group),row.querySelector('[data-parent-assign]').value].some(name=>name.toLowerCase().includes(query));
+  }
+ };
  if(!Cloud.supportsNonRenewals){document.querySelectorAll('[data-nonrenew]').forEach(e=>e.disabled=true);const notice=document.createElement('div');notice.className='banner';notice.innerHTML='A one-time database update enables shared renewal decisions. <a href="./renewal-setup/" target="_blank" rel="noopener">Open the copy-and-run setup page</a>.';$('#assignments').before(notice)}
- if($('#assignment-status'))$('#assignment-status').textContent='Assignments and parent accounts are shared with all approved users. Download the template, edit it, and upload to save.';
 };
-Cloud.bindInlineAssignments=function(){document.querySelectorAll('[data-nonrenew]').forEach(input=>{input.disabled=!Cloud.supportsNonRenewals;input.onchange=()=>{if(!Cloud.supportsNonRenewals){input.checked=isNonRenewing(input.dataset.nonrenew);cloudMessage('Run the one-time renewal-decision database update first.');return}cloudOperation(()=>Cloud.rpc('set_nonrenewal',{p_employer:settingsEmployer(input.dataset.nonrenew),p_not_renewing:input.checked}))}});document.querySelectorAll('[data-assign],[data-parent-assign]').forEach(input=>input.onchange=()=>{const employer=input.dataset.assign||input.dataset.parentAssign,row=input.closest('tr'),manager=row.querySelector('[data-assign]').value.trim(),parent=row.querySelector('[data-parent-assign]').value.trim();cloudOperation(()=>Cloud.rpc('save_assignments',{p_assignments:[{employer_account:settingsEmployer(employer),account_manager:manager,parent_account:parent}]}))})};
+// Inline edits share one ordered write queue. Each assignment RPC replaces both
+// fields, so capture the whole row on blur and never re-render it on completion.
+resetAssignmentEdits();
+function resetAssignmentEdits(){
+ Cloud.assignmentEdits=new Map();
+ Cloud.assignmentTail=Promise.resolve();
+}
+function assignmentStatus(){
+ const status=$('#assignment-status');
+ if(!status)return;
+ const edits=[...Cloud.assignmentEdits.values()],failures=edits.filter(edit=>edit.error);
+ status.textContent=edits.length>failures.length?'Saving changes…':'Changes saved to the shared workspace.';
+ status.classList.toggle('save-error',failures.length>0);
+ if(failures.length){
+  status.textContent=failures.map(edit=>edit.group+' was not saved. '+edit.error).join(' ');
+  const retry=document.createElement('button');
+  retry.type='button';retry.textContent='Retry failed saves';
+  retry.onclick=()=>failures.forEach(edit=>queueAssignment({...edit,error:null}));
+  status.append(' ',retry);
+ }
+}
+function markAssignmentEdit(edit){
+ const row=edit.row;
+ if(!row?.isConnected)return;
+ const fields=row.querySelectorAll(edit.renewal?'[data-nonrenew]':'[data-assign],[data-parent-assign]');
+ for(const field of fields){
+  if(edit.error)field.setAttribute('aria-invalid','true');
+  else field.removeAttribute('aria-invalid');
+ }
+}
+function queueAssignment(edit){
+ const epoch=Cloud.epoch;
+ Cloud.assignmentEdits.set(edit.key,edit);
+ markAssignmentEdit(edit);
+ assignmentStatus();
+ Cloud.assignmentTail=Cloud.assignmentTail.then(async()=>{
+  if(epoch!==Cloud.epoch||Cloud.member?.role!=='admin')return;
+  try{
+   if(edit.renewal)await Cloud.rpc('set_nonrenewal',{p_employer:edit.employer,p_not_renewing:edit.checked});
+   else await Cloud.rpc('save_assignments',{p_assignments:[{employer_account:edit.employer,account_manager:edit.manager,parent_account:edit.parent}]});
+   if(epoch!==Cloud.epoch||Cloud.member?.role!=='admin')return;
+   if(edit.renewal)nonRenewals[edit.employer]=edit.checked;
+   else{
+    assignment[edit.employer]=edit.manager;
+    parents[edit.employer]=edit.parent;
+   }
+  }catch(error){
+   edit.error=error.message||'Please retry.';
+  }
+  // Keep a newer draft intact if the user has already edited this row again.
+  if(Cloud.assignmentEdits.get(edit.key)!==edit)return;
+  if(!edit.error)Cloud.assignmentEdits.delete(edit.key);
+  markAssignmentEdit(edit);
+  assignmentStatus();
+ });
+}
+Cloud.bindInlineAssignments=function(){
+ for(const row of document.querySelectorAll('#assignments tbody tr')){
+  const manager=row.querySelector('[data-assign]'),parent=row.querySelector('[data-parent-assign]'),renewal=row.querySelector('[data-nonrenew]');
+  const group=manager.dataset.assign,employer=settingsEmployer(group);
+  const key='assignment:'+employer,renewalKey='renewal:'+employer;
+  const draft=Cloud.assignmentEdits.get(key),decision=Cloud.assignmentEdits.get(renewalKey);
+  if(draft){
+   manager.value=draft.manager;parent.value=draft.parent;
+   draft.row=row;markAssignmentEdit(draft);
+  }
+  if(decision){
+   renewal.checked=decision.checked;decision.row=row;markAssignmentEdit(decision);
+  }
+  manager.onchange=parent.onchange=()=>{
+   const label=parent.value.trim();
+   parent.value=label===employer||label===group?'':label;
+   manager.value=manager.value.trim();
+   queueAssignment({key,row,group,employer,manager:manager.value,parent:parent.value});
+  };
+  renewal.disabled=!Cloud.supportsNonRenewals;
+  renewal.onchange=()=>{
+   if(Cloud.supportsNonRenewals)queueAssignment({key:renewalKey,row,group,employer,renewal:true,checked:renewal.checked});
+  };
+ }
+ if(Cloud.assignmentEdits.size)assignmentStatus();
+};
+window.addEventListener('beforeunload',event=>{
+ if(Cloud.assignmentEdits.size){event.preventDefault();event.returnValue=true}
+});
 const prototypeRender=render;render=function(){if(!Cloud.member)return;mode='uploads';role=ROLE_LABEL[Cloud.member.role];prototypeRender();Cloud.bind()};
 const browserDownloadCSV=downloadCSV;downloadCSV=async function(rows,name,sourceGroups=[]){try{if(!Cloud.member)throw Error('Sign in to export.');if(rows.length&&Object.hasOwn(rows[0],'employer_account')){if(Cloud.member.role!=='admin')throw Error('Only admins can export assignment templates.');return browserDownloadCSV(rows,name)}const result=await Cloud.rpc('export_contacts',{p_selections:rows.map((r,i)=>({group:sourceGroups[i]||r.Group,email:r.Email}))});browserDownloadCSV(result,name)}catch(e){cloudMessage(e.message)}};
-Cloud.poll=async function(){if(!Cloud.member||Cloud.busy||document.hidden)return;try{const state=await Cloud.rpc('dashboard_revision');if(state.role!==Cloud.member.role||state.revision!==Cloud.revision){if(state.role===Cloud.member.role&&['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName))return;await Cloud.load()}}catch(e){if(Cloud.session)cloudMessage('Shared data could not be refreshed: '+e.message)}};
+function editingAssignments(){
+ return $('#employer-settings')?.open||[...Cloud.assignmentEdits.values()].some(edit=>!edit.error);
+}
+Cloud.poll=async function(){
+ if(!Cloud.member||Cloud.busy||document.hidden)return;
+ const epoch=Cloud.epoch;
+ try{
+  const state=await Cloud.rpc('dashboard_revision');
+  if(epoch!==Cloud.epoch||!Cloud.member)return;
+  if(state.role===Cloud.member.role){
+   if(state.revision===Cloud.revision||Cloud.busy||editingAssignments()||['INPUT','SELECT','TEXTAREA'].includes(document.activeElement?.tagName))return;
+  }
+  await Cloud.load(false,true);
+ }catch(e){if(Cloud.session)cloudMessage('Shared data could not be refreshed: '+e.message)}
+};
 setInterval(()=>Cloud.poll(),60000);
 window.addEventListener('focus',()=>Cloud.poll());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)Cloud.poll()});
 Cloud.resume=async()=>{
- const epoch=++Cloud.epoch;
+ const epoch=++Cloud.epoch;resetAssignmentEdits();
  try{
   if(!cloudConfig()){cloudLogin();return}
   const callback=new URLSearchParams(window.location.hash.slice(1));
