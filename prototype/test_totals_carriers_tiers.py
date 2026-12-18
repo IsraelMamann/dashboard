@@ -14,8 +14,11 @@ with sync_playwright() as p:
  const row=(group,email,lives,carrier,tier,premium=500,state='NY',status='ENROLLED')=>({group,email,name:'Example',status,lives,carrier,tier,fullPremium:premium,erAllowance:100,age:40,state,effective:'01/01/2026',termination:'',consent:''});
  uploads.base=[row('Employer A','a1@example.test',2,'Zeta','silver',500),row('Employer A','a2@example.test',3,'Zeta','bronze',600),row('Employer B','b1@example.test',1,'Beta','gold',700,'TX'),row('Leaving One','c1@example.test',4,'Zeta','silver',800),row('Leaving Two','c2@example.test',6,'Beta','gold',900),{...row('Leaving One','terminated@example.test',9,'Alpha','platinum',10000,'NY','TERMINATED'),termination:'08/01/2026'}];
  uploads.current=[row('Employer A','a1@example.test',3,'Zeta','gold'),row('Employer A','new-a@example.test',4,'Zeta','gold',500,'TX','APPLICATION_READY'),row('Employer B','b1@example.test',2,'Zeta','silver',500,'TX'),row('Employer B','new-b@example.test',5,'Beta','silver',500,'NY','PAYMENT_READY'),row('Leaving One','c1@example.test',7,'Beta','bronze',500,'NY','STUCK'),row('New Group','new@example.test',6,'Alpha','gold')].map(r=>({...r,effective:'01/01/2027'}));
- mode='uploads';page='managers';filters={};assignment={'Employer A':'Jordan','Employer B':'Jordan','Leaving One':'Taylor','Leaving Two':'Taylor','New Group':'Taylor'};parents={'Employer A':'Shared Parent','Employer B':'Shared Parent'};nonRenewals={'Leaving One':true,'Leaving Two':true};render();
+ mode='uploads';page='managers';filters={search:''};assignment={'Employer A':'Jordan','Employer B':'Jordan','Leaving One':'Taylor','Leaving Two':'Taylor','New Group':'Taylor'};parents={'Employer A':'Shared Parent','Employer B':'Shared Parent'};nonRenewals={'Leaving One':true,'Leaving Two':true};render();
  }''')
+ assert page.locator('#renewal-employer-lives tfoot td').all_inner_texts()==['3 employees','4 employees','2 employees','+1']
+ assert page.locator('#growth-ranking tbody td').last.inner_text()=='+0.5'
+ page.locator('#growth-basis').select_option('lives')
  cells=page.locator('#nonrenewal-accounts tfoot td').all_inner_texts();assert cells==['2 employees\n10 lives','1 employee\n7 lives'],cells
  assert 'Total · 2 groups' in page.locator('#nonrenewal-accounts tfoot').inner_text()
  cells=page.locator('#renewal-employer-lives tfoot td').all_inner_texts();assert cells==['3 employees\n6 lives','4 employees\n14 lives','2 employees\n9 lives','+8'],cells
@@ -23,11 +26,10 @@ with sync_playwright() as p:
  page.locator('[data-filter=manager]').select_option('Jordan');assert 'Total · 0 groups' in page.locator('#nonrenewal-accounts tfoot').inner_text();assert page.locator('#renewal-employer-lives tfoot td').all_inner_texts()==['3 employees\n6 lives','4 employees\n14 lives','2 employees\n9 lives','+8']
  page.locator('#reset').click();page.locator('[data-page=groups]').click()
  assert 'Total · 4 groups' in page.locator('#app tfoot').inner_text(),'Parent rows must count employer locations, not parent names'
- assert '2027 total: 6 employees 27 lives' in ' '.join(page.locator('#app tfoot').inner_text().split())
- assert page.locator('#app tfoot td').all_inner_texts()==['4 employees\n10 lives','3 employees\n12 lives','3 employees\n15 lives','25.0%','110.0%']
- page.locator('[data-parent="Shared Parent"]').click();assert 'Total · 2 groups' in page.locator('.dialog tfoot').inner_text();assert page.locator('.dialog tfoot td').all_inner_texts()==['3 employees\n6 lives','2 employees\n5 lives','2 employees\n9 lives'];assert '2027 total: 4 employees 14 lives' in ' '.join(page.locator('.dialog tfoot').inner_text().split());page.locator('#close').click()
- page.locator('#account-view').select_option('child');page.locator('#group-search').fill('Employer A');assert 'Total · 1 group' in page.locator('#app tfoot').inner_text();assert '2027 total: 2 employees 7 lives' in ' '.join(page.locator('#app tfoot').inner_text().split());assert page.locator('#app tfoot td').all_inner_texts()==['2 employees\n5 lives','1 employee\n3 lives','1 employee\n4 lives','0.0%','40.0%']
- page.locator('#reset').click();page.locator('[data-tab=missing]').click();assert 'Total · 1 group' in page.locator('#app tfoot').inner_text();assert page.locator('#app tfoot td').all_inner_texts()==['1 employee\n6 lives','0 employees\n0 lives','0 employees\n0 lives','—','—']
+ assert page.locator('#app tfoot td').all_inner_texts()==['4 employees\n10 lives','3 employees\n12 lives','3 employees\n15 lives','6 employees\n27 lives','25.0%','110.0%']
+ page.locator('[data-parent="Shared Parent"]').click();assert 'Total · 2 groups' in page.locator('.dialog tfoot').inner_text();assert page.locator('.dialog tfoot td').all_inner_texts()==['3 employees\n6 lives','2 employees\n5 lives','2 employees\n9 lives','4 employees\n14 lives'];page.locator('#close').click()
+ page.locator('#account-view').select_option('child');page.locator('#group-search').fill('Employer A');assert 'Total · 1 group' in page.locator('#app tfoot').inner_text();assert page.locator('#app tfoot td').all_inner_texts()==['2 employees\n5 lives','1 employee\n3 lives','1 employee\n4 lives','2 employees\n7 lives','0.0%','40.0%']
+ page.locator('#reset').click();page.locator('[data-tab=missing]').click();assert 'Total · 1 group' in page.locator('#app tfoot').inner_text();assert page.locator('#app tfoot td').all_inner_texts()==['1 employee\n6 lives','0 employees\n0 lives','0 employees\n0 lives','0 employees\n0 lives','—','—']
  page.evaluate("groupTab='active';accountView='parent';page='overview';render();document.querySelector('#app').insertAdjacentHTML('beforeend','<div id=limited>'+table(model(),1)+'</div>')")
  assert page.locator('#limited tbody tr').count()==1;assert 'Total · 4 groups' in page.locator('#limited tfoot').inner_text();assert 'beyond this preview' in page.locator('#limited tfoot').inner_text()
  print('PASS renewal/nonrenewal totals, both years, child-location counts, combined current enrollment, weighted total growth, filters, missing groups and limited previews')
@@ -45,7 +47,7 @@ with sync_playwright() as p:
  page.evaluate("tvPrefs.slides=['tiers'];tvPrefs.fullscreen=false;tvStart()")
  assert '2026 uses active/end-of-year enrollment' in page.locator('#tv-content').inner_text();assert 'January 1 benchmark' not in page.locator('#tv-content').inner_text();page.keyboard.press('Escape')
  page.evaluate('uploads.current=null;render()');assert page.evaluate('carrierShareOrder(model(),[])')==['Zeta','Beta','Alpha']
- page.evaluate("page='groups';render()");assert '2027 total:' not in page.locator('#app tfoot').inner_text();assert page.locator('#app tfoot td').all_inner_texts()[1:]==['—','—','—','—']
+ page.evaluate("page='groups';render()");assert '2027 total:' not in page.locator('#app tfoot').inner_text();assert page.locator('#app tfoot td').all_inner_texts()[1:]==['—','—','—','—','—']
  page.set_viewport_size({'width':390,'height':844});assert not page.evaluate('document.documentElement.scrollWidth>innerWidth');assert not errors,errors;b.close()
  print('PASS carrier ordering uses current filtered enrollment, metal tiers use active/end-of-year rows on page and TV, cost averages retain Jan 1, and baseline-only totals stay honest')
 server.shutdown()

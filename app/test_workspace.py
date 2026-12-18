@@ -223,6 +223,26 @@ with sync_playwright() as p:
  page.locator('#account-view').select_option('parent')
  page.locator('[data-page=overview]').click()
  print('PASS total 2027 enrollment combines qualifying new and returning rows in both group grids')
+ # Three employees with four lives become two employees with four lives.
+ page.evaluate("assignment['Employer A']='Example manager'")
+ page.locator('[data-page=managers]').click()
+ basis=page.locator('#growth-basis')
+ assert basis.input_value()=='employees'
+ assert 'lives' not in ' '.join(page.locator('#app table').all_inner_texts()).lower()
+ assert page.locator('#growth-ranking').evaluate('table=>table.scrollWidth<=table.parentElement.clientWidth')
+ ranking=page.locator('#growth-ranking tbody tr').first.locator('td')
+ assert ranking.all_inner_texts()[3:]==['3','2','-1','-33.33%','-33.3%','-1.0']
+ employer=page.locator('#renewal-employer-lives')
+ assert employer.locator('tfoot td').all_inner_texts()==['3 employees','2 employees','1 employee','-1']
+ assert employer.locator('tbody td').all_inner_texts()[3:]==employer.locator('tfoot td').all_inner_texts()
+ basis.select_option('lives')
+ assert ranking.all_inner_texts()[3:]==['4','4','0','0.00%','0.0%','-1','0.0']
+ assert employer.locator('tfoot .lives-count').all_inner_texts()==['4','4','3']
+ basis.select_option('employees')
+ assert ranking.last.inner_text()=='-1.0'
+ page.evaluate("delete assignment['Employer A']")
+ page.locator('[data-page=overview]').click()
+ print('PASS manager grids default to covered employees and reconcile totals, growth and average with the selected measurement')
  for test_role in ('admin','account_manager','viewer'):
   state['members'][0]['role']=test_role
   page.evaluate("""testRole=>{Cloud.member.role=testRole;render()}""",test_role)

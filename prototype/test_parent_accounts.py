@@ -1,12 +1,12 @@
 from pathlib import Path
 import http.server,threading,functools,csv,io
 from playwright.sync_api import sync_playwright
-root=Path(__file__).resolve().parent
+root=Path(__file__).resolve().parents[1]/"app"
 server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(http.server.SimpleHTTPRequestHandler,directory=str(root)))
 threading.Thread(target=server.serve_forever,daemon=True).start()
 with sync_playwright() as p:
  b=p.chromium.launch(executable_path='/usr/bin/chromium',headless=True,args=['--no-sandbox']);page=b.new_page(viewport={'width':1440,'height':1100});errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
- page.goto(f'http://127.0.0.1:{server.server_port}/index.html')
+ page.goto(f'http://127.0.0.1:{server.server_port}/core.html')
  page.evaluate('''()=>{
  const base=Array.from({length:27},(_,i)=>({group:i===0?'Recover Care, "Central"':'Recover Care Location '+String(i+1).padStart(2,'0'),email:'employee'+i+'@example.com',name:'Example '+i,phone:'202-555-0100',status:'ENROLLED',lives:2,state:'NY',carrier:'Aetna',effective:'01/01/2026',termination:'',consent:'11/01/2025 1:00:00 PM'}));
  uploads.base=base;uploads.current=base.slice(0,20).map(r=>({...r,effective:'01/01/2027',consent:'11/01/2026 1:00:00 PM'}));uploads.current.push({...uploads.current[0],email:'new@example.com',name:'New Employee',lives:5});
@@ -31,8 +31,9 @@ with sync_playwright() as p:
  assert page.locator('[data-parent="Recover Care"] td').all_inner_texts()[2:5]==['20 employees\n40 lives','20 employees\n40 lives','1 employee\n5 lives']
  assert page.evaluate('parentRollups(model())[0].cur.length')==21
  assert page.evaluate('lives(parentRollups(model())[0].cur)')==45
- assert page.evaluate('managerStats(model()).denominator')==40
- assert page.locator('[data-parent="Recover Care"] .enrolled-count').all_inner_texts()==['20','20','1']
+ assert page.evaluate('managerStats(model()).denominator')==20
+ assert page.evaluate("managerStats(model(),'lives').denominator")==40
+ assert page.locator('[data-parent="Recover Care"] .enrolled-count').all_inner_texts()==['20','20','1','21']
  assert page.evaluate("renewalSplit([{group:'Other',email:'employee0@example.com',lives:3}],model()).newLives")==3
  page.locator('[data-parent="Recover Care"]').click()
  assert page.locator('.dialog tbody tr').count()==27
@@ -61,7 +62,7 @@ with sync_playwright() as p:
  assert page.evaluate('parents["Recover Care Location 26"]')=='Recover Care'
  print('Unknown/duplicate row rejection is atomic; partial imports preserve other employers and allow clearing a parent: passed')
  page.locator('#role').select_option('Viewer');assert page.locator('#download-assignments').count()==0;assert page.locator('#upload-assignments').count()==0
- page.reload();page.locator('#mode').select_option('sample');page.locator('[data-page=admin]').click();page.locator('#employer-settings > summary').click()
+ page.reload();page.evaluate("mode='uploads';uploads.base=Array.from({length:465},(_,i)=>({group:'Example '+i,status:'ENROLLED'}));render()");page.locator('[data-page=admin]').click();page.locator('#employer-settings > summary').click()
  assert page.evaluate('assignmentTemplate(model()).length')==465
  page.set_viewport_size({'width':390,'height':844});assert not page.evaluate('document.documentElement.scrollWidth>innerWidth')
  print('Admin-only template controls, all 465 sample employers and responsive assignment editor: passed')

@@ -19,6 +19,10 @@ with sync_playwright() as p:
  for group in ['Leaving B','Leaving C','Inactive E']:
   page.locator(f'[data-nonrenew="{group}"]').check()
  page.evaluate("page='managers';render()")
+ assert page.locator('#growth-basis').input_value()=='employees'
+ assert page.locator('#nonrenewal-accounts tfoot td').all_inner_texts()==['2 employees','1 employee']
+ assert page.evaluate('managerStats(model()).denominator')==2
+ page.locator('#growth-basis').select_option('lives')
  stats=page.evaluate('(()=>{const s=managerStats(model());return {denominator:s.denominator,rows:s.rows.map(r=>({name:r.name,starting:r.starting,current:r.current,delta:r.delta,portfolio:r.portfolio.length,waiting:r.waiting.length}))}})()')
  assert stats=={'denominator':6,'rows':[{'name':'Jordan','starting':2,'current':3,'delta':1,'portfolio':1,'waiting':0},{'name':'Taylor','starting':4,'current':5,'delta':1,'portfolio':1,'waiting':0}]},stats
  assert [' '.join(row.split()) for row in page.locator('#manager-enrollment-context tbody tr').all_inner_texts()]==['Total enrolled · includes known non-renewals 4 employees 36 lives 3 employees 18 lives','Chosen not to renew · excluded from expectations 2 employees 30 lives 1 employee 10 lives','Included in manager expectations 2 employees 6 lives 2 employees 8 lives']
