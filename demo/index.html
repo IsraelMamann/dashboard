@@ -219,7 +219,9 @@ function model(){
  const oldPair=new Set(active.filter(r=>canon(r.email)).map(r=>r.group+'|'+canon(r.email)));
  const deletedEmails=new Set(base.map(r=>deletedAddress(r.email)).filter(Boolean));
  const rolloverGroups=new Set([...aliases.values()].filter(group=>!confirmedGroups.has(group)));
- return{base,current,active,bench,now,oldGroups,started,byEmail,oldPair,deletedEmails,rolloverGroups,confirmedGroups,returnsByRollover,hasCurrent:mode==='demo'||(mode==='uploads'&&!!uploads.current&&!!uploads.base)};
+ const hasCurrentReport=mode==='demo'||(mode==='uploads'&&Array.isArray(uploads.current));
+ const hasBaseline=mode!=='uploads'||Array.isArray(uploads.base);
+ return{base,current,active,bench,now,oldGroups,started,byEmail,oldPair,deletedEmails,rolloverGroups,confirmedGroups,returnsByRollover,hasCurrentReport,hasBaseline,hasCurrent:hasCurrentReport&&hasBaseline};
 }
 function returningEnrollment(row,m){
  const email=canon(row.email);
@@ -259,7 +261,7 @@ function annualPremium(rows){
  return {amount:rows.length>0&&missing===rows.length?null:monthlyCents*12/100,missing};
 }
 function enrollmentHeaderTotal(m){
- const available=mode==='demo'||(mode==='uploads'&&Array.isArray(uploads.current));
+ const available=m.hasCurrentReport;
  const {amount,missing}=annualPremium(m.now);
  const note=!available?'Awaiting 2027 report':amount===null?'No premiums reported':
   missing?`Partial · ${fmt(missing)} of ${fmt(m.now.length)} premiums missing`:'Whole company · monthly premiums × 12';
@@ -344,17 +346,38 @@ function consentDay(value){
 }
 function priorCutoff(day){const [y,mo,d]=day.split('-').map(Number),last=new Date(Date.UTC(y-1,mo,0)).getUTCDate();return `${y-1}-${String(mo).padStart(2,'0')}-${String(Math.min(d,last)).padStart(2,'0')}`}
 function calendarDayBefore(day){const value=new Date(day+'T12:00:00Z');value.setUTCDate(value.getUTCDate()-1);return value.toISOString().slice(0,10)}
-function paceCutoffLabel(){const today=todayNY(),prior=priorCutoff(calendarDayBefore(today));return 'Last year: through '+prettyDay(prior)+' (end of day) · This year: latest report through '+prettyDay(today)+' · New York'}
-function paceStats(m){
- const cutoff=todayNY(),completedDay=calendarDayBefore(cutoff),previous=priorCutoff(completedDay),base=m.bench.filter(r=>priorMatch(r,m)),current=m.now.filter(r=>match(r,m));
- const period=(rows,cutoff)=>{const valid=rows.filter(r=>consentDay(r.consent)),enrolled=valid.filter(r=>consentDay(r.consent)<=cutoff);return {rows:enrolled,employees:enrolled.length,lives:lives(enrolled),missing:rows.length-valid.length,available:valid.length>0||rows.length===0}};
- const baseline=period(base,previous);if(!hasPriorCohort())baseline.available=false;return {cutoff,completedDay,previous,baseline,current:period(current,cutoff)};
+function paceCutoffLabel(){
+ const today=todayNY(),prior=priorCutoff(calendarDayBefore(today));
+ return 'Last year through '+prettyDay(prior)+' (end of day) · This year’s latest enrollment total · Today in New York is '+prettyDay(today);
+}
+function paceStats(m,{filtered=false}={}){
+ const cutoff=todayNY(),completedDay=calendarDayBefore(cutoff),previous=priorCutoff(completedDay);
+ // Only last year's count must be reconstructed from consent dates. The latest
+ // snapshot already supplies the entire current enrollment shown in the header.
+ const base=filtered?m.bench.filter(r=>priorMatch(r,m)):m.bench;
+ const now=filtered?m.now.filter(r=>match(r,m)):m.now;
+ let missing=0;
+ const prior=base.filter(row=>{
+  const day=consentDay(row.consent);
+  if(!day)missing++;
+  return day&&day<=previous;
+ });
+ const baseline={rows:prior,employees:prior.length,lives:lives(prior),missing,
+  available:m.hasBaseline&&(!filtered||hasPriorCohort())&&(base.length===0||missing<base.length)};
+ const current={rows:now,employees:now.length,lives:lives(now),available:m.hasCurrentReport};
+ return {cutoff,completedDay,previous,baseline,current};
 }
 function paceComparison(m){
- const stats=paceStats(m),b=stats.baseline,c=stats.current,dayLabel=day=>new Intl.DateTimeFormat('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'}).format(new Date(day+'T00:00:00Z'));
- const comparable=m.hasCurrent&&b.available&&c.available;
- const row=(label,key)=>`<tr><td><b>${label}</b></td><td class="right">${b.available?fmt(b[key]):'Unavailable'}</td><td class="right">${m.hasCurrent?(c.available?fmt(c[key]):'Unavailable'):'Awaiting report'}</td><td class="right">${comparable?signed(c[key]-b[key]):'—'}</td><td class="right"><span class="badge">${comparable?growth(c[key],b[key]):'—'}</span></td></tr>`;
- return `<section class="panel" id="pace-comparison" style="margin-top:20px"><div class="panel-head"><div><div class="eyebrow">OPEN ENROLLMENT · PRIOR-DAY COMPARISON</div><h2>Are we ahead of last year?</h2><div class="sub">Last year through yesterday’s equivalent date, versus this year’s latest reported enrollment.</div></div><span class="badge" id="pace-today">Today · ${dayLabel(stats.cutoff)} · New York</span></div><div class="scroll"><table><thead><tr><th>Enrollment</th><th class="right">2026 coverage season<br>Through ${dayLabel(stats.previous)} · end of day</th><th class="right">2027 coverage season<br>Latest report · through ${dayLabel(stats.cutoff)}</th><th class="right">Ahead / behind</th><th class="right">Growth vs prior-year cutoff</th></tr></thead><tbody>${row('Employees','employees')}${row('Covered lives','lives')}</tbody></table></div><div class="sub" style="margin-top:14px">Prior-year cutoff is the end of yesterday’s equivalent date (midnight starting the next day), using the New York calendar. Current-year counts use consents through today in the latest uploaded report. Based on consent_granted_date, not a historical status snapshot. Uses qualifying statuses in the loaded reports; includes new groups this year. Missing or invalid consent dates are excluded: ${fmt(b.missing)} prior-year rows${m.hasCurrent?`, ${fmt(c.missing)} current-year rows`:''}. ${m.hasCurrent?'':'Upload the 2027 report to compare actual progress.'}</div></section>`;
+ const stats=paceStats(m),b=stats.baseline,c=stats.current;
+ const comparable=b.available&&c.available;
+ const row=(label,key)=>`<tr><td><b>${label}</b></td><td class="right">${b.available?fmt(b[key]):'Unavailable'}</td><td class="right"><b>${c.available?fmt(c[key]):'Awaiting report'}</b></td><td class="right">${comparable?signed(c[key]-b[key]):'—'}</td><td class="right"><span class="badge">${comparable?growth(c[key],b[key]):'—'}</span></td></tr>`;
+ return `<section class="panel" id="pace-comparison" style="margin-top:20px">
+ <div class="panel-head"><div><div class="eyebrow">WHOLE COMPANY · TOTAL ENROLLMENT</div><h2>Are we ahead of last year?</h2>
+ <div class="sub">2027 Total Enrolled includes renewal and new groups. Dashboard filters do not change this comparison.</div></div>
+ <span class="badge" id="pace-today">Today · ${prettyDay(stats.cutoff)} · New York</span></div>
+ <div class="scroll"><table><thead><tr><th>Enrollment</th><th class="right">2026 coverage season<br>Through ${prettyDay(stats.previous)} · end of day</th><th class="right">2027 total enrolled<br>Latest report</th><th class="right">Ahead / behind</th><th class="right">Growth vs prior-year cutoff</th></tr></thead>
+ <tbody>${row('Employees','employees')}${row('Covered lives','lives')}</tbody></table></div>
+ <div class="sub" style="margin-top:14px">Last year’s count uses consent dates through the equivalent of yesterday in New York.${b.missing?` Excluded ${fmt(b.missing)} prior-year ${b.missing===1?'record':'records'} with missing or invalid dates.`:''} ${c.available?'This year includes all qualifying enrollments in the latest report, even when the consent date is missing.':'Upload the 2027 report to compare enrollment.'}</div></section>`;
 }
 
 function enrollmentComparison(m){
@@ -861,7 +884,12 @@ function tvSlideContent(m,id){
  const title=(h,sub)=>`<div class="eyebrow">2027 OPEN ENROLLMENT · SHARED PROGRESS</div><h1>${h}</h1><p class="tv-subtitle">${sub}</p>`;
  if(id==='lastyear')return title("Last year's big picture.",'Open enrollment effective January 1, 2026')+`<div class="tv-kpis">${tvMetric('Enrolled employees',hasPriorCohort()?fmt(old.length):'Unavailable','Our 2026 open enrollment benchmark')}${tvMetric('Covered lives',hasPriorCohort()?fmt(lives(old)):'Unavailable','Employees and covered dependents')}</div><p class="tv-note">Includes employees covered on January 1, even if terminated today. All prior groups are included.</p>`;
  if(id==='totals')return title("This year's enrollment.",'2027 coverage season · latest complete report')+(m.hasCurrent?`<div class="tv-kpis">${tvMetric('Enrolled employees',fmt(now.length),new Set(now.map(r=>parentOf(r.group))).size+' accounts · '+new Set(now.map(r=>r.group)).size+' employer locations')}${tvMetric('Covered lives',fmt(lives(now)),'Renewal and new groups combined')}</div><p class="tv-note">${hasPriorCohort()?signed(now.length-old.length)+' employees ('+growth(now.length,old.length)+') versus the January 1, 2026 benchmark.':'Prior-year new-group history is unavailable; no year-over-year growth is calculated.'} Includes Enrolled, Application Ready, Payment Ready, and Stuck.</p>`:tvWaiting());
- if(id==='pace'){const p=paceStats(m),a=p.baseline,b=p.current,ready=m.hasCurrent&&a.available&&b.available;return title('Ahead of last year?',`Last year: end of ${prettyDay(p.previous)} · this year: latest report`)+`<div class="tv-kpis">${tvMetric('2026 season · employees · '+prettyDay(p.previous),a.available?fmt(a.employees):'Unavailable',a.available?fmt(a.lives)+' covered lives':'No usable consent dates')}${tvMetric('2027 season · employees · '+prettyDay(p.cutoff),m.hasCurrent?(b.available?fmt(b.employees):'Unavailable'):'Awaiting report',m.hasCurrent&&b.available?fmt(b.lives)+' covered lives':'2027 comparison not yet available')}</div><p class="tv-note">${ready?signed(b.employees-a.employees)+' employees · '+growth(b.employees,a.employees)+' growth versus the prior-year cutoff. ':''}Last year uses yesterday’s equivalent date, end of day. This year uses the latest report’s consents through today, ${prettyDay(p.cutoff)}. Consent-date reconstruction, not historical status snapshots. Missing dates excluded: ${a.missing} prior${m.hasCurrent?' / '+b.missing+' current':''}.</p>`}
+ if(id==='pace'){
+  const p=paceStats(m,{filtered:tvPrefs.scope==='filtered'}),a=p.baseline,b=p.current;
+  return title('Ahead of last year?',`Through ${prettyDay(p.previous)} last year · Latest report this year · Today ${prettyDay(p.cutoff)}`)+
+   `<div class="tv-kpis">${tvMetric('2026 season · employees · '+prettyDay(p.previous),a.available?fmt(a.employees):'Unavailable',a.available?fmt(a.lives)+' covered lives':'No comparable baseline')}${tvMetric('2027 total enrolled · employees',b.available?fmt(b.employees):'Awaiting report',b.available?fmt(b.lives)+' covered lives':'Upload the 2027 report')}</div>
+   <p class="tv-note">${a.available&&b.available?signed(b.employees-a.employees)+' employees · '+growth(b.employees,a.employees)+' growth. ':''}Last year uses consent dates through yesterday’s equivalent date. This year counts all qualifying enrollments in the latest report.</p>`;
+ }
  if(id==='groups')return title('Growing together.','Renewal results and new-group enrollment, side by side')+(m.hasCurrent?`<div class="tv-kpis">${tvMetric('Renewal groups · employees',fmt(renew.length),fmt(lives(renew))+' covered lives · '+growth(renew.length,old.length)+' employee growth')}${tvMetric('New groups · employees',fmt(fresh.length),fmt(lives(fresh))+' covered lives · '+new Set(fresh.map(r=>r.group)).size+' new groups')}</div><p class="tv-note">Renewal growth uses last year's January 1 benchmark, including groups that have not started. New-group enrollment is shown separately.</p>`:tvWaiting());
  if(id==='managers'){const basis=growthBasis??'lives',stats=managerStats(m,basis),rows=stats.rows.filter(r=>r.gs.size&&r.name!=='Unassigned').sort((a,b)=>b.delta-a.delta).slice(0,5),unit=basis==='lives'?'lives':'employees';return title('Big contributions.','Account manager growth · started renewal groups only')+(m.hasCurrent&&rows.length?`<table class="tv-table"><thead><tr><th>Account manager</th><th class="right">Net added ${unit}</th><th class="right">Weighted growth</th><th class="right">Own growth</th></tr></thead><tbody>${rows.map(r=>`<tr><td><b>${esc(r.name)}</b></td><td class="right">${signed(r.delta)}</td><td class="right"><span class="badge">${pct(r.delta,stats.denominator,2)}</span></td><td class="right">${growth(r.current,r.starting)}</td></tr>`).join('')}</tbody></table><p class="tv-note">Top ${rows.length} · Equal additions earn equal weighted credit. Shared starting portfolio: ${fmt(stats.denominator)} ${unit}. New groups do not affect rankings.</p>`:m.hasCurrent?'<div class="tv-empty">Assign account managers to started renewal groups to display contributions.</div>':tvWaiting())}
  if(id==='opportunity'){const rows=managerStats(m).rows.filter(r=>r.portfolio.length).sort((a,b)=>b.outstanding.length-a.outstanding.length).slice(0,5);return title('More people to bring back.','Reenrollment opportunity · all managed renewal groups')+(m.hasCurrent?`<table class="tv-table"><thead><tr><th>Account manager</th><th class="right">Returned</th><th class="right">Return rate</th><th class="right">Not yet returned</th></tr></thead><tbody>${rows.map(r=>`<tr><td>${esc(r.name)}</td><td class="right">${fmt(r.returned.length)} / ${fmt(r.portfolio.length)}</td><td class="right">${pct(r.returned.length,r.portfolio.length)}</td><td class="right">${fmt(r.outstanding.length)}</td></tr>`).join('')}</tbody></table><p class="tv-note">Includes groups not started. Employees enrolled in a different group count as returned. Outstanding employees are pending, not confirmed churn before January.</p>`:tvWaiting())}
