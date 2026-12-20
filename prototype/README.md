@@ -87,7 +87,7 @@ SSNs, dependent records/names/identifiers, street addresses, city/ZIP/county, da
 **Fun Facts** replaces Enrollment Insights in navigation. It includes side-by-side 2026/2027 comparisons for:
 
 - Average monthly employer contribution, defaulting to `ichra_consumed` (applied to premiums), with an allowance-offered switch using `ichra_allotted`.
-- Average full monthly plan premium from `full_premium`.
+- Average monthly plan premium from `premium`, stored in `fullPremium`.
 - Plan-tier employee percentages from `level`, including an Unknown category and separate Bronze/Expanded Bronze tiers. Year-over-year share changes use percentage points.
 - Average numeric employee age supplied in each report.
 - Average application size, defined as covered lives per employee/application (`sum(total_lives_on_plan) / number of applications with valid lives counts`). Each report row is an employee application, and covered lives already include that employee.

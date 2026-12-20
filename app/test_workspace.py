@@ -136,6 +136,41 @@ with sync_playwright() as p:
  def login(email):
   page.locator('#cloud-email').fill(email);page.locator('#cloud-login-form button').click();page.locator('#cloud-code').wait_for();page.locator('#cloud-code').fill('123456');page.locator('#cloud-verify-form button').click();page.locator('#cloud-signout').wait_for()
  login('israelmamann@gmail.com');assert all(parse_qs(urlparse(url).query).get('redirect_to')==['https://israelmamann.github.io/dashboard/'] for url,args in requests if '/auth/v1/otp' in url);assert page.evaluate('Cloud.member.role')=='admin';assert page.locator('#role').is_hidden();assert page.locator('#mode').is_hidden()
+ premium=page.locator('#header-annual-premium')
+ amount=premium.locator('.header-total-number')
+ assert amount.inner_text()=='—' and 'Awaiting 2027 report' in premium.inner_text()
+ page.evaluate("""() => {
+  window.beforePremium=uploads;
+  const row=(status,premium,group='A')=>normalize({
+   company_name:group,employee_email:status+'@example.com',enrollment_status:status,
+   premium,full_premium:'9999',ichra_consumed:'500',total_lives_on_plan:'4'
+  });
+  uploads={base:[row('ENROLLED','500')],current:[
+   row('ENROLLED','$ 1,234.56'),row('APPLICATION_READY','25.01','B'),
+   row('PAYMENT_READY','0.03'),row('STUCK','0'),row('WAIVED_COVERAGE','9000'),row('TERMINATED','8000')
+  ]};
+  render();
+ }""")
+ assert amount.inner_text()=='$15,115.20'
+ assert page.locator('#header-enrollment-total .header-total-number').inner_text()=='4'
+ assert 'Partial' not in premium.inner_text()
+ page.locator('[data-filter=type]').select_option('New')
+ assert amount.inner_text()=='$15,115.20' and 'Whole company' in premium.inner_text()
+ page.locator('#reset').click()
+ page.evaluate("uploads.current[0].fullPremium=null;render()")
+ assert amount.inner_text()=='$300.48' and 'Partial' in premium.inner_text() and '1 of 4' in premium.inner_text()
+ page.evaluate("uploads.current=uploads.current.slice(0,1);uploads.base=null;render()")
+ assert amount.inner_text()=='—' and 'No premiums reported' in premium.inner_text()
+ page.evaluate("uploads.current[0].fullPremium=0;render()")
+ assert amount.inner_text()=='$0.00'
+ page.evaluate("uploads.current[0].fullPremium=10288065.76;render()")
+ assert amount.inner_text()=='$123,456,789.12'
+ for width in (320,390,768,1152,1280,1440,1600):
+  page.set_viewport_size({'width':width,'height':1100})
+  assert amount.evaluate('el=>el.scrollWidth<=el.clientWidth && el.getBoundingClientRect().right<=innerWidth'),width
+ page.set_viewport_size({'width':1440,'height':1100})
+ page.evaluate("uploads=window.beforePremium;delete window.beforePremium;render()")
+ print('PASS 2027 annual premium uses monthly premium once per qualifying enrollment, handles missing values and stays company-wide')
  page.evaluate("""() => {
   window.beforeRenames={uploads,assignment,parents,accountFingerprint,detailFilter};
   const codes={'Prior A':979580300,'Current A Site':1528570102,'Prior B':4281485955,'Current B':2601886906};
@@ -296,6 +331,9 @@ with sync_playwright() as p:
  assert all(len(r)==16 for r in state['baseline'])
  assert state['baseline'][0]['erAllowance']==600
  assert state['current'][0]['fullPremium']==800
+ page.locator('[data-page=overview]').click()
+ assert amount.inner_text()=='$9,600.00'
+ page.locator('[data-page=admin]').click()
  assert page.evaluate('Cloud.fieldAudit.baseline.numericCoverage.erAllowance.numeric')==1
  # Hold the first save while editing the same row and moving to the next employer.
  state['baseline'].extend({**state['baseline'][0],'group':f'Employer {i:03}','email':f'row{i}@example.com'} for i in range(100))

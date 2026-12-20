@@ -46,17 +46,21 @@ main{margin-left:224px;padding:23px 40px 45px;max-width:1850px}.top{display:flex
 
 .employer-settings>summary{cursor:pointer}.employer-settings>summary::marker{color:var(--pink)}.employer-settings>summary h2{display:inline;margin:0}.employer-settings[open]>summary{margin-bottom:18px}
 
-.page-heading.has-enrollment-total{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(180px,.8fr) minmax(140px,.8fr);align-items:center;column-gap:24px}
-.page-heading.has-enrollment-total:after{width:min(355px,25%);right:0}
-.has-enrollment-total .page-heading-copy{grid-column:1;min-width:0}
-.page-heading.has-enrollment-total h1{max-width:100%;font-size:clamp(40px,3.6vw,59px)}
-.page-heading.has-enrollment-total p{max-width:100%}
-.header-enrollment-total{grid-column:2;border-left:1px solid var(--line);padding-left:24px;min-width:0;display:flex;flex-direction:column;gap:6px}
+.page-heading.has-enrollment-total{display:grid;grid-template-columns:minmax(0,1fr) minmax(186px,.38fr) minmax(286px,.62fr);align-items:center;gap:24px}
+.page-heading.has-enrollment-total:after{width:min(355px,26%);right:0;opacity:.13}
+.has-enrollment-total .page-heading-copy{min-width:0}
+.page-heading.has-enrollment-total h1{max-width:100%;font-size:clamp(36px,5vw - 20px,59px)}
+.page-heading.has-enrollment-total p{max-width:100%;text-wrap:balance}
+.header-enrollment-total{border-left:1px solid var(--line);padding-left:22px;min-width:0;display:flex;flex-direction:column;gap:6px}
 .header-total-label{font-size:10px;font-weight:700;letter-spacing:1.3px;text-transform:uppercase;color:#655b52}
-.header-total-number{font-family:var(--display);font-size:52px;font-weight:500;line-height:1.05;color:var(--pink);font-variant-numeric:tabular-nums}
-.header-total-context{font-size:11px;line-height:1.5;color:var(--muted)}
-@media(max-width:1300px){.page-heading.has-enrollment-total{grid-template-columns:minmax(0,1fr) 200px}.page-heading.has-enrollment-total:after{width:210px;opacity:.18}}
-@media(max-width:700px){.page-heading.has-enrollment-total{grid-template-columns:minmax(0,1fr);row-gap:20px}.header-enrollment-total{grid-column:1;border-left:0;border-top:1px solid var(--line);padding:14px 0 0;display:grid;grid-template-areas:"label number" "context number";grid-template-columns:minmax(0,1fr) auto;column-gap:16px;row-gap:4px}.header-total-label{grid-area:label;align-self:end}.header-total-number{grid-area:number;font-size:44px}.header-total-context{grid-area:context}}
+.header-total-number{font-family:var(--display);font-size:52px;font-weight:500;line-height:54px;color:var(--pink);font-variant-numeric:tabular-nums}
+#header-annual-premium .header-total-number{font-size:clamp(35px,2.9vw,46px)}
+.header-total-context{text-wrap:balance;font-size:11px;line-height:1.5;color:var(--muted)}
+@media(min-width:1680px){.page-heading.has-enrollment-total{grid-template-columns:minmax(0,1fr) 190px 360px 15%}.page-heading.has-enrollment-total:after{width:16%;opacity:.82}}
+@media(max-width:1150px){.page-heading.has-enrollment-total{grid-template-columns:2fr 3fr}.has-enrollment-total .page-heading-copy{grid-column:1/-1}.header-enrollment-total{border-left:0;border-top:1px solid var(--line);padding:14px 0 0}.page-heading.has-enrollment-total:after{width:32%;opacity:.23}}
+@media(max-width:780px){.page-heading.has-enrollment-total{grid-template-columns:minmax(0,1fr);row-gap:14px}.header-enrollment-total{display:grid;grid-template-areas:"label number" "context number";grid-template-columns:minmax(0,1fr) auto;gap:4px 10px}.header-total-label{grid-area:label;align-self:end}.header-total-number{grid-area:number;align-self:center;font-size:40px}.header-total-context{grid-area:context}#header-annual-premium .header-total-number{font-size:clamp(24px,5.8vw,35px)}}
+@media(max-width:410px){.header-enrollment-total{display:flex;gap:3px}.header-total-label{align-self:start}.header-total-number,#header-annual-premium .header-total-number{align-self:start;font-size:32px;line-height:1.1}}
+
 
 .enrollment-charts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin:20px 0 0}
 .enrollment-charts .panel{display:flex;flex-direction:column}.enrollment-charts .panel>p{margin-top:auto;padding-top:12px;margin-bottom:0}
@@ -245,7 +249,30 @@ function type(g,m){return m.oldGroups.has(g)?'Renewal':'New'}function match(r,m,
 function priorMatch(r,m,ignoreDecision=false){let now=m.byEmail.get(canon(r.email));return match({...r,state:now?.state||r.state},m,ignoreDecision)}
 const lives=rs=>rs.reduce((s,r)=>s+(Number(r.lives)||0),0),growth=(a,b)=>b?((a-b)/b*100).toFixed(1)+'%':'—',signed=n=>(n>0?'+':'')+fmt(n);
 function options(items,val){return [...new Set(items)].sort().map(x=>`<option ${x===val?'selected':''} value="${esc(x)}">${esc(x)}</option>`).join('')}
-function enrollmentHeaderTotal(m){const available=mode==='demo'||(mode==='uploads'&&Array.isArray(uploads.current));return `<div class="header-enrollment-total" id="header-enrollment-total" role="group" aria-label="2027 total enrolled employees"><span class="header-total-label">2027 Total Enrolled</span><strong class="header-total-number">${available?fmt(m.now.length):'—'}</strong><span class="header-total-context">${available?'Employees · whole company':'Awaiting 2027 report'}</span></div>`}
+// The imported premium covers the entire application. Count it once, regardless of family size.
+function annualPremium(rows){
+ let monthlyCents=0,missing=0;
+ for(const {fullPremium} of rows){
+  if(!Number.isFinite(fullPremium)||fullPremium<0){missing++;continue}
+  monthlyCents+=Math.round(fullPremium*100);
+ }
+ return {amount:rows.length>0&&missing===rows.length?null:monthlyCents*12/100,missing};
+}
+function enrollmentHeaderTotal(m){
+ const available=mode==='demo'||(mode==='uploads'&&Array.isArray(uploads.current));
+ const {amount,missing}=annualPremium(m.now);
+ const note=!available?'Awaiting 2027 report':amount===null?'No premiums reported':
+  missing?`Partial · ${fmt(missing)} of ${fmt(m.now.length)} premiums missing`:'Whole company · monthly premiums × 12';
+ return `<div class="header-enrollment-total" id="header-enrollment-total" role="group" aria-label="2027 total enrolled employees">
+  <span class="header-total-label">2027 Total Enrolled</span>
+  <strong class="header-total-number">${available?fmt(m.now.length):'—'}</strong>
+  <span class="header-total-context">${available?'Employees · whole company':'Awaiting 2027 report'}</span>
+ </div><div class="header-enrollment-total" id="header-annual-premium" role="group" aria-label="2027 annual premium for the whole company">
+  <span class="header-total-label">2027 Annual Premium</span>
+  <strong class="header-total-number">${available&&amount!==null?factValue(amount,'money'):'—'}</strong>
+  <span class="header-total-context">${note}</span>
+ </div>`;
+}
 function header(title,sub,metric=''){const copy=`<div class="eyebrow">THE BIG PLAN · TEAM DASHBOARD</div><h1>${title}</h1><p>${sub}</p>`;return `<div class="page-heading${metric?' has-enrollment-total':''}">${metric?`<div class="page-heading-copy">${copy}</div>${metric}`:copy}</div><div class="banner source-banner">${mode==='demo'?'PUBLIC PROTOTYPE · Fictional data. Sign-in and roles are simulated. Reports are not shared or saved online.':mode==='sample'?'YOUR SAMPLE · 2026 source data only. 2027 enrollment, growth, retention, and carrier changes await a second report.':'YOUR UPLOADS · Session-only report data; replacing the baseline recalculates all comparisons.'}</div>`}
 function hasPriorCohort(){return filters.type!=='New'}
 function filterUI(m){return `<div class="filters"><select data-filter="parent"><option value="">All parent accounts</option>${options([...new Set(m.base.concat(m.now).map(r=>accountParent(r.group)).filter(Boolean))],filters.parent||'')}</select><select data-filter="manager"><option value="">All account managers</option>${options(m.base.concat(m.now).map(r=>mgr(r.group)),filters.manager)}</select><select data-filter="type"><option value="">Renewal + new groups</option>${options(['Renewal','New'],filters.type)}</select><select data-filter="state"><option value="">All states</option>${options(m.base.concat(m.now).map(r=>r.state).filter(Boolean),filters.state)}</select><select data-filter="carrier"><option value="">Carriers</option>${options(m.base.concat(m.now).map(r=>r.carrier||'Unknown'),filters.carrier)}</select><select data-filter="renewalDecision"><option value="">All renewal decisions</option><option value="expected" ${filters.renewalDecision==='expected'?'selected':''}>Expected to renew</option><option value="excluded" ${filters.renewalDecision==='excluded'?'selected':''}>Chosen not to renew</option></select><button id="reset">Reset filters</button></div>${!hasPriorCohort()?'<div class="banner">Current-year new groups only. We cannot identify which groups were new in 2026 without earlier enrollment or activation history. Prior-year new-group figures and growth comparisons are unavailable.</div>':''}`}
