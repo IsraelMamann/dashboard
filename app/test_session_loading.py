@@ -45,6 +45,12 @@ with sync_playwright() as p:
  context.route(api+'/**',handle)
  page=context.new_page()
  page.add_init_script('''window.loginWasShown=false;new MutationObserver(()=>{if(document.querySelector('#cloud-login-form'))window.loginWasShown=true}).observe(document,{childList:true,subtree:true})''')
+ page.add_init_script("""new MutationObserver(()=>{
+  const overlay=document.getElementById('goal-celebration');
+  if(overlay&&!window.celebrationStarted)window.celebrationStarted=performance.now();
+  if(!overlay&&window.celebrationStarted&&!window.celebrationDuration)
+   window.celebrationDuration=performance.now()-window.celebrationStarted;
+ }).observe(document,{childList:true,subtree:true})""")
  # Seed a previously verified browser, with no report rows in storage.
  page.add_init_script(f'''if(!localStorage.getItem({json.dumps(key)}))localStorage.setItem({json.dumps(key)},JSON.stringify({{accessToken:{json.dumps(jwt('viewer'))},refreshToken:'refresh-1',expiresAt:Date.now()+3600000}}))''')
  page.goto(url+'/index.html',wait_until='domcontentloaded')
@@ -57,12 +63,31 @@ with sync_playwright() as p:
  # Even if the private report arrives first, identity verification must finish before display.
  fulfill(state['reports'].pop(),report());state['hold_reports']=False
  page.wait_for_timeout(50);assert not page.locator('main').is_visible()
+ overlay=page.locator('#goal-celebration')
+ assert overlay.count()==0
  fulfill(state['user_requests'].pop(),user());state['hold_users']=False
  page.locator('#cloud-signout').wait_for();page.evaluate('Promise.all(window.extraLoads)')
  assert not page.evaluate('window.loginWasShown')
  assert page.locator('[data-filter=carrier] option').first.inner_text()=='Carriers'
  assert page.get_by_role('heading',name='Carrier mix',exact=True).is_visible()
  print('PASS delayed report restoration shows loading without a login flash, checks identity in parallel, coalesces full loads and keeps reports hidden until verified')
+ assert overlay.is_visible() and overlay.get_attribute('aria-hidden')=='true'
+ assert overlay.evaluate("c=>getComputedStyle(c).pointerEvents==='none'")
+ assert overlay.evaluate("""c=>c.getContext('2d').getImageData(0,0,c.width,c.height).data.some((v,i)=>i%4===3&&v>0)""")
+ page.evaluate('window.firstOverlay=document.getElementById("goal-celebration")')
+ page.locator('[data-page=groups]').click()
+ page.locator('#group-search').fill('Typing during the celebration')
+ page.set_viewport_size({'width':390,'height':844})
+ page.wait_for_function('firstOverlay.clientWidth===390 && firstOverlay.clientHeight===844 && firstOverlay.height>firstOverlay.width')
+ assert overlay.evaluate('c=>c===firstOverlay')
+ assert page.locator('#group-search').input_value()=='Typing during the celebration'
+ page.set_viewport_size({'width':1280,'height':720})
+ page.wait_for_function('window.celebrationDuration>0',timeout=13000)
+ assert 9800<=page.evaluate('window.celebrationDuration')<=11000
+ assert overlay.count()==0 and page.evaluate('Cloud.stopCelebration===null')
+ page.locator('[data-page=overview]').click()
+ assert overlay.count()==0
+ print('PASS ten-second celebration waits for sign-in, allows navigation and typing, resizes and cleans up')
  # Another browser tab writes the next token, as happens when Supabase renews that tab's session.
  other=context.new_page();other.goto(url+'/blank');page.bring_to_front()
  other.evaluate('(token)=>localStorage.setItem("big-plan-workspace-session",JSON.stringify({accessToken:token,refreshToken:"refresh-2",expiresAt:Date.now()+3600000}))',jwt('viewer',2))
@@ -78,10 +103,26 @@ with sync_playwright() as p:
  other.evaluate('(token)=>localStorage.setItem("big-plan-workspace-session",JSON.stringify({accessToken:token,refreshToken:"other-refresh",expiresAt:Date.now()+3600000}))',jwt('other'))
  page.get_by_role('heading',name='Opening your dashboard.').wait_for();assert not page.locator('main').is_visible();assert not page.evaluate('window.loginWasShown')
  page.wait_for_timeout(100);assert state['loads']==2
+ state['hold_reports']=False
  fulfill(state['reports'].pop(),report());page.wait_for_function('Cloud.member?.id==="other" && document.body.classList.contains("authenticated")')
  assert page.locator('main').is_visible()
+ assert overlay.count()==1
+ page.evaluate('Cloud.load()')
+ assert overlay.count()==1
+ page.keyboard.press('Escape')
+ assert overlay.count()==0
+ page.evaluate('Cloud.load()')
+ assert overlay.count()==0
+ page.emulate_media(reduced_motion='reduce')
+ page.reload();page.locator('#cloud-signout').wait_for()
+ assert overlay.count()==0
+ page.emulate_media(reduced_motion='no-preference')
+ page.reload();page.locator('#cloud-signout').wait_for()
+ assert overlay.count()==1
+ print('PASS refresh does not replay, Escape dismisses, reduced motion skips and a new visit celebrates')
  # Explicit logout in another tab must continue clearing data immediately.
  other.evaluate('localStorage.removeItem("big-plan-workspace-session")');page.locator('#cloud-login-form').wait_for()
+ assert overlay.count()==0
  assert page.evaluate('Cloud.member===null && uploads.base===null && uploads.current===null');assert not page.locator('main').is_visible()
  assert not errors,errors;b.close()
  print('PASS account changes require full verification and cross-tab sign-out still clears remembered auth and report data')
