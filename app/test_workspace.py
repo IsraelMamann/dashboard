@@ -139,13 +139,15 @@ with sync_playwright() as p:
  premium=page.locator('#header-annual-premium')
  amount=premium.locator('.header-total-number')
  assert amount.inner_text()=='—' and 'Awaiting 2027 report' in premium.inner_text()
+ pace=page.locator('#pace-comparison tbody tr')
+ assert pace.first.locator('td').nth(2).inner_text()=='Awaiting report'
  page.evaluate("""() => {
   window.beforePremium=uploads;
   const row=(status,premium,group='A')=>normalize({
    company_name:group,employee_email:status+'@example.com',enrollment_status:status,
    premium,full_premium:'9999',ichra_consumed:'500',total_lives_on_plan:'4'
   });
-  uploads={base:[row('ENROLLED','500')],current:[
+  uploads={base:[{...row('ENROLLED','500'),effective:'01/01/2026'}],current:[
    row('ENROLLED','$ 1,234.56'),row('APPLICATION_READY','25.01','B'),
    row('PAYMENT_READY','0.03'),row('STUCK','0'),row('WAIVED_COVERAGE','9000'),row('TERMINATED','8000')
   ]};
@@ -156,11 +158,15 @@ with sync_playwright() as p:
  assert 'Partial' not in premium.inner_text()
  page.locator('[data-filter=type]').select_option('New')
  assert amount.inner_text()=='$15,115.20' and 'Whole company' in premium.inner_text()
+ # Renewal and new applications in all four qualifying statuses count even without consent dates.
+ assert pace.first.locator('td').all_inner_texts()==['Employees','Unavailable','4','—','—']
+ assert pace.last.locator('td').nth(2).inner_text()=='16'
  page.locator('#reset').click()
  page.evaluate("uploads.current[0].fullPremium=null;render()")
  assert amount.inner_text()=='$300.48' and 'Partial' in premium.inner_text() and '1 of 4' in premium.inner_text()
  page.evaluate("uploads.current=uploads.current.slice(0,1);uploads.base=null;render()")
  assert amount.inner_text()=='—' and 'No premiums reported' in premium.inner_text()
+ assert pace.first.locator('td').all_inner_texts()==['Employees','Unavailable','1','—','—']
  page.evaluate("uploads.current[0].fullPremium=0;render()")
  assert amount.inner_text()=='$0.00'
  page.evaluate("uploads.current[0].fullPremium=10288065.76;render()")
