@@ -21,7 +21,123 @@ function cloudConfig(){
 }
 function cloudRedirectURL(){const u=new URL(window.BIG_PLAN_CONFIG?.siteUrl||'https://israelmamann.github.io/dashboard/');if(u.protocol!=='https:'||u.username||u.password)throw Error('The website sign-in return address is invalid.');u.hash='';u.search='';return u.href}
 function cloudMessage(message){let e=$('#cloud-message');if(!e){e=document.createElement('div');e.id='cloud-message';e.className='banner';e.setAttribute('role','status');$('main').prepend(e)}e.textContent=message}
+// Celebrate the 2027 enrollment goal once on arrival, independently of page renders.
+function celebrateEnrollmentGoal(){
+ const motion=matchMedia('(prefers-reduced-motion: reduce)');
+ if(motion.matches)return;
+ const canvas=document.createElement('canvas');
+ canvas.id='goal-celebration';
+ canvas.setAttribute('aria-hidden','true');
+ const ctx=canvas.getContext('2d');
+ if(!ctx)return;
+ document.body.append(canvas);
+ const palette=['#e32973','#009f98','#ffb214','#8052db','#1787ee','#ff6745'];
+ const random=(min,max)=>min+Math.random()*(max-min);
+ const turn=2*Math.PI,seconds=10;
+ let width,height,frame,timer;
+ function resize(){
+  width=window.innerWidth;
+  height=window.innerHeight;
+  const scale=Math.min(devicePixelRatio||1,1.5);
+  canvas.width=Math.round(width*scale);
+  canvas.height=Math.round(height*scale);
+  ctx.setTransform(scale,0,0,scale,0,0);
+  ctx.lineCap='round';
+ }
+ resize();
+ // Use elapsed time for both effects so slow frames never extend the show.
+ const confetti=Array.from({length:Math.min(300,Math.max(80,Math.round(width*height/5400)))},(_,i)=>({
+  x:Math.random(),y:Math.random(),speed:random(.16,.36),phase:random(0,turn),
+  spin:random(3,8),size:random(6,13),drift:random(12,48),color:palette[i%palette.length]
+ }));
+ const fireworks=Array.from({length:19},(_,i)=>({
+  time:i===0?-.26:(i-1)*.51-.07,x:((i*2)%3+random(.32,.68))/3,y:random(.16,.75),
+  radius:random(.18,.29),color:palette[i%palette.length],accent:palette[(i+2)%palette.length],
+  sparks:Array.from({length:62},(_,j)=>{
+   const angle=turn*(j/62+random(-.005,.005));
+   const distance=j%3?random(.76,1):random(.32,.62);
+   return {x:Math.cos(angle)*distance,y:Math.sin(angle)*distance,life:random(.94,1.52),size:random(1.6,3.4)};
+  })
+ }));
+ function drawFirework(burst,age){
+  if(age<-.46||age>1.52)return;
+  const x=burst.x*width,y=burst.y*height,r=burst.radius*Math.min(width,height,880);
+  ctx.save();
+  ctx.translate(x,y);
+  if(age<0){
+   // A rising trail slows as it reaches the burst.
+   const h=height-y;
+   ctx.strokeStyle=burst.color;
+   ctx.lineWidth=3;
+   ctx.beginPath();
+   ctx.moveTo(0,h*(age/.46)**2);
+   ctx.lineTo(0,h*((age-.018)/.46)**2);
+   ctx.stroke();
+  }else{
+   const radius=t=>r*(1-Math.exp(-3*t));
+   const trailAge=Math.max(0,age-.135);
+   const head=radius(age),tail=radius(trailAge);
+   for(const [i,s] of burst.sparks.entries()){
+    if(age>=s.life)continue;
+    const fade=1-(age/s.life)**2;
+    ctx.globalAlpha=fade;
+    ctx.strokeStyle=i%3?burst.color:burst.accent;
+    ctx.lineWidth=s.size*fade;
+    ctx.beginPath();
+    ctx.moveTo(s.x*tail,s.y*tail+42*trailAge**2);
+    const tipX=s.x*head,tipY=s.y*head+42*age**2;
+    ctx.lineTo(tipX,tipY);
+    ctx.stroke();
+    if(i%2===0){
+     const size=s.size*fade*1.6;
+     ctx.fillStyle=ctx.strokeStyle;
+     ctx.fillRect(tipX-size/2,tipY-size/2,size,size);
+    }
+   }
+  }
+  ctx.restore();
+ }
+ function draw(){
+  const t=(performance.now()-start)/1000;
+  if(t>=seconds){stop();return}
+  ctx.clearRect(0,0,width,height);
+  canvas.style.opacity=Math.min(1,(seconds-t)/.8);
+  for(const burst of fireworks)drawFirework(burst,t-burst.time);
+  for(const piece of confetti){
+   const angle=t*piece.spin+piece.phase;
+   const x=piece.x*width+piece.drift*Math.sin(angle*.55);
+   const y=((piece.y+t*piece.speed)%1)*(height+36)-18;
+   ctx.save();
+   ctx.translate(x,y);
+   ctx.rotate(angle*.63);
+   ctx.scale(1,Math.cos(angle));
+   ctx.fillStyle=piece.color;
+   ctx.globalAlpha=.88;
+   ctx.fillRect(-piece.size/2,-piece.size/4,piece.size,piece.size/2);
+   ctx.restore();
+  }
+  frame=requestAnimationFrame(draw);
+ }
+ function dismiss(event){if(event.key==='Escape')stop()}
+ function stop(){
+  cancelAnimationFrame(frame);
+  clearTimeout(timer);
+  window.removeEventListener('resize',resize);
+  window.removeEventListener('keydown',dismiss);
+  motion.removeEventListener('change',stop);
+  canvas.remove();
+  Cloud.stopCelebration=null;
+ }
+ Cloud.stopCelebration=stop;
+ window.addEventListener('resize',resize);
+ window.addEventListener('keydown',dismiss);
+ motion.addEventListener('change',stop);
+ const start=performance.now();
+ timer=setTimeout(stop,seconds*1000);
+ draw();
+}
 function cloudOpening(message='Checking your saved sign-in and loading shared reports…',retry=false){
+ Cloud.stopCelebration?.();
  const logo=$('.brand img')?.src;
  $('#auth-gate').innerHTML=`<div class="auth-box" aria-busy="${!retry}"><img class="auth-logo" alt="The Big Plan" src="${logo}"><div class="eyebrow">YOUR ENROLLMENT WORKSPACE</div><h1>Opening your dashboard.</h1><p id="auth-message" role="status">${esc(message)}</p>${retry?'<button id="cloud-retry" class="primary">Try again</button>':''}</div>`;
  document.body.classList.remove('authenticated');$('#auth-gate').hidden=false;
@@ -73,7 +189,7 @@ Cloud.freshToken=async function(){
  return Cloud.refreshing;
 };
 Cloud.rpc=async function(name,args={}){const c=cloudConfig(),token=await Cloud.freshToken();const response=await fetch(c.url+'/rest/v1/rpc/'+encodeURIComponent(name),{method:'POST',headers:{apikey:c.key,Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(args),cache:'no-store'});const data=await response.json().catch(()=>null);if(!response.ok){if(response.status===401){Cloud.lock('Please sign in again.');throw Error('Your session is no longer valid.')}const error=Error(data?.message||'The shared workspace request failed.');error.status=response.status;throw error}return data};
-Cloud.lock=function(message=''){Cloud.epoch++;resetAssignmentEdits();Cloud.authEmail='';Cloud.lastCodeAt=0;Cloud.lastRequestAt=0;if(tvActive)tvStop();Cloud.session=null;Cloud.member=null;Cloud.members=[];Cloud.invitations=[];Cloud.revision=null;Cloud.fieldAudit=null;Cloud.snapshotDate='';Cloud.refreshing=null;Cloud.loading=null;localStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(SESSION_KEY);uploads={base:null,current:null};history=[];assignment={};parents={};nonRenewals={};priorAccountByGroup.clear();parentAliases.clear();accountLocations.clear();users=[];admins=[];role='Viewer';mode='uploads';$('#app').innerHTML='';$('#modal').classList.add('hidden');$('#modal').innerHTML='';$('#cloud-toolbar')?.remove();cloudLogin(message)};
+Cloud.lock=function(message=''){Cloud.stopCelebration?.();Cloud.epoch++;resetAssignmentEdits();Cloud.authEmail='';Cloud.lastCodeAt=0;Cloud.lastRequestAt=0;if(tvActive)tvStop();Cloud.session=null;Cloud.member=null;Cloud.members=[];Cloud.invitations=[];Cloud.revision=null;Cloud.fieldAudit=null;Cloud.snapshotDate='';Cloud.refreshing=null;Cloud.loading=null;localStorage.removeItem(SESSION_KEY);sessionStorage.removeItem(SESSION_KEY);uploads={base:null,current:null};history=[];assignment={};parents={};nonRenewals={};priorAccountByGroup.clear();parentAliases.clear();accountLocations.clear();users=[];admins=[];role='Viewer';mode='uploads';$('#app').innerHTML='';$('#modal').classList.add('hidden');$('#modal').innerHTML='';$('#cloud-toolbar')?.remove();cloudLogin(message)};
 Cloud.load=function(initial=false,background=false){
  const epoch=Cloud.epoch;
  if(initial&&Cloud.loading?.initial&&Cloud.loading.epoch===epoch)return Cloud.loading.promise;
@@ -105,7 +221,9 @@ Cloud.loadData=async function(initial,epoch,pending){
  const safeRows=rows=>rows===null?null:rows.map(r=>Object.fromEntries(CLOUD_ROW_KEYS.map(k=>[k,r[k]??null])));
  uploads={base:safeRows(d.baseline),current:safeRows(d.current)};history=(d.history||[]).filter(entry=>!(entry.date==='2026-11-19'&&entry.n===8919));assignment=d.assignments||{};parents=d.parents||{};nonRenewals=d.nonRenewals||{};Cloud.supportsNonRenewals=Object.hasOwn(d,'nonRenewals');Cloud.member=d.member;Cloud.members=d.members||[];Cloud.invitations=d.invitations||[];Cloud.revision=d.revision;
  mode='uploads';role=ROLE_LABEL[Cloud.member.role];users=Cloud.members.map(m=>({id:m.id,email:m.email,role:ROLE_LABEL[m.role]}));admins=Cloud.members.filter(m=>m.role==='admin').map(m=>m.email);
+ const arriving=initial&&!document.body.classList.contains('authenticated');
  $('#auth-gate').hidden=true;document.body.classList.add('authenticated');render();if(tvActive)tvPaint();
+ if(arriving)celebrateEnrollmentGoal();
 };
 async function cloudOperation(fn,success=()=> 'Saved to the shared workspace.'){if(Cloud.busy)return;Cloud.busy=true;document.querySelectorAll('main input,main select,main form button').forEach(e=>e.disabled=true);try{await Cloud.assignmentTail;await fn();await Cloud.load();cloudMessage(success())}catch(e){cloudMessage(e.message);if(Cloud.session)await Cloud.load().catch(()=>{});cloudMessage(e.message)}finally{Cloud.busy=false;document.querySelectorAll('main input,main select,main form button').forEach(e=>e.disabled=false);$('#role')?.setAttribute('disabled','');$('#mode')?.setAttribute('disabled','');if(!Cloud.supportsNonRenewals)document.querySelectorAll('[data-nonrenew]').forEach(e=>e.disabled=true)}}
 function cloudPeoplePanel(){return `<h2>People & permissions</h2><p>Verified company-domain signups become viewers. Admin invitations grant access after the recipient verifies their email.</p><form id="real-invite"><input id="real-invite-email" type="email" required placeholder="Email to invite" aria-label="Invite email"><select id="real-invite-role" aria-label="Invited role"><option value="admin">Admin</option><option value="account_manager">Account manager</option><option value="viewer">Viewer</option></select><button class="primary">Create invitation</button></form><p class="sub" style="margin-top:10px">After creating an invitation, share this website link with the recipient. They request their own email code. Invitations expire after seven days.</p><h3>Members</h3>${Cloud.members.map(m=>`<div class="row"><span style="flex:1">${esc(m.email)}</span><select data-real-member="${esc(m.id)}" aria-label="Role for ${esc(m.email)}">${Object.entries(ROLE_LABEL).map(([value,label])=>`<option value="${value}" ${m.role===value?'selected':''}>${label}</option>`).join('')}</select></div>`).join('')}<h3>Pending invitations</h3>${Cloud.invitations.map(i=>`<div class="row"><span style="flex:1">${esc(i.email)} · ${esc(ROLE_LABEL[i.role])}</span><button data-revoke-invite="${esc(i.email)}">Revoke</button></div>`).join('')||'<div class="sub">No pending invitations.</div>'}<div class="sub" style="margin-top:15px">All approved users can view employee details. Exports require account manager or admin access. Only admins can upload, assign accounts, or manage roles.</div>`}
