@@ -17,7 +17,7 @@ def request(path,payload=None):
  except urllib.error.URLError:
   print('Could not reach the Vercel API through the configured network.');sys.exit(4)
 files=[]
-for name in ['index.html','vercel.json']:
+for name in ['index.html','vercel.json','assets/exceljs-4.4.0.min.js']:
  path=ROOT/'public'/name
  if not path.is_file():print('Run deployment/prepare_preview.py first.');sys.exit(5)
  files.append({'file':name,'data':path.read_text(),'encoding':'utf-8'})

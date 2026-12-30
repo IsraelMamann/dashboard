@@ -12,13 +12,14 @@ A private, email-verified enrollment workspace hosted on GitHub Pages, with Supa
 
 ## Build and test
 
-Use Python 3, Node, Playwright and Chromium for local verification. `npm ci --prefix backend` installs the pinned PostgreSQL test engine.
+Use Python 3, openpyxl, Node, Playwright and Chromium for local verification. `npm ci --prefix backend` installs the pinned PostgreSQL test engine.
 
 ```
 python deployment/prepare_preview.py
 python deployment/prepare_workspace.py
 npm test --prefix backend
 python app/test_workspace.py
+python app/test_group_export.py
 python deployment/test_public_preview.py
 ```
 
@@ -37,6 +38,10 @@ For 2026-to-2027 reporting, accounts with the same name stem and explicit year-r
 An operator-confirmed rollover can bypass the email-overlap requirement. The continuing account stays out of churn reporting while the new account is absent from the 2027 report or has no qualifying enrollment. In that case it is shown as awaiting enrollment data, with no enrolled employees inferred.
 
 A confirmed account rename also supports distinct old and new name stems. These names roll up under the current preferred label, and employees continue to use individual matching for return classification unless the account has a separate confirmed rollover policy.
+
+On **Groups**, admins and account managers can click **Export Excel** in either view. The workbook includes **Parent Accounts** and **Child Accounts** for the selected tab, filters and search. Each child shows its parent, with standalone employers listed under their own name. Counts and growth use the same rules as the grids. Totals are snapshots of the dashboard selection and stay fixed if you filter the workbook in Excel.
+
+The browser builds the workbook locally from group totals without employee contact details. It loads the bundled ExcelJS 4.4.0 browser distribution from `app/assets` only on export. The bundle includes its MIT license. The authenticated workspace checks the current role with `dashboard_revision` before downloading.
 
 The Groups page shows a parent only in Started when any matching location has qualifying enrollment. Open the parent or switch to Individual employer groups to see pending locations. A waiver alone does not start enrollment.
 

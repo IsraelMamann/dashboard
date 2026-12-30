@@ -13,7 +13,8 @@ def no_real_records(html):
  match=re.search(r'<script id="sample" type="application/json">(.*?)</script>',html,re.S)
  if not match or json.loads(match[1])!=[]:raise RuntimeError('Embedded employee data detected; refusing to publish.')
 preview=(ROOT/'public'/'index.html').read_text();no_real_records(preview)
-files={'.nojekyll':''}
+excel='assets/exceljs-4.4.0.min.js'
+files={'.nojekyll':'',excel:(ROOT/'public'/excel).read_bytes()}
 if workspace:
  html=(ROOT/'workspace'/'index.html').read_text();no_real_records(html)
  config=(ROOT/'workspace'/'config.js').read_text()
@@ -22,6 +23,8 @@ if workspace:
   try:claims=json.loads(base64.urlsafe_b64decode(key.split('.')[1]+'==='))
   except Exception:raise RuntimeError('Configure a public Supabase publishable/anon key first.')
   if claims.get('role')!='anon':raise RuntimeError('A privileged key must never be shipped to the browser.')
+ assert (ROOT/'workspace'/excel).read_bytes()==files[excel]
+ files['demo/'+excel]=files[excel]
  files['favicon.ico']=(ROOT/'workspace'/'favicon.ico').read_bytes()
  files.update({'index.html':html,'cloud.js':(ROOT/'workspace'/'cloud.js').read_text(),'cloud.css':(ROOT/'workspace'/'cloud.css').read_text(),'config.js':config,'demo/index.html':preview.replace('<div class="controls">','<div class="controls"><a href="../">Team sign-in</a>',1)})
 else:files['index.html']=preview

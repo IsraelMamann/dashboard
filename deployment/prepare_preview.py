@@ -20,6 +20,9 @@ html=html.replace(notice,'').replace(field_notice,notice+field_notice)
 html=html.replace('israelmamann@gmail.com','owner@example.com')
 (ROOT/'public').mkdir(parents=True,exist_ok=True)
 (ROOT/'public'/'index.html').write_text(html)
+excel='assets/exceljs-4.4.0.min.js'
+(ROOT/'public'/'assets').mkdir(exist_ok=True)
+(ROOT/'public'/excel).write_bytes((ROOT.parent/'app'/excel).read_bytes())
 (ROOT.parent/'app'/'core.html').write_text(html)
 config={
  'buildCommand':None,'outputDirectory':'.',
@@ -33,6 +36,7 @@ config={
 }
 (ROOT/'public'/'vercel.json').write_text(json.dumps(config,indent=2)+'\n')
 with zipfile.ZipFile(ROOT/'public-preview-deploy.zip','w',zipfile.ZIP_DEFLATED) as z:
+ z.write(ROOT/'public'/excel,excel)
  z.write(ROOT/'public'/'index.html','index.html');z.write(ROOT/'public'/'vercel.json','vercel.json')
 assert re.search(pattern,html,re.S)[2]=='[]'
 print('Public preview prepared with no embedded employee records.')
